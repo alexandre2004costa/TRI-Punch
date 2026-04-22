@@ -1,0 +1,239 @@
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+
+ROOT = Path(__file__).resolve().parent
+MODEL_PATH = ROOT / "arm.xml"
+
+LOW_GUARD_POSE = np.array([0.0, 0.75, 1.0], dtype=np.float64)
+JOINT_LOW = np.array([-0.9, -1.4, 0.05], dtype=np.float64)
+JOINT_HIGH = np.array([0.9, 1.4, 2.45], dtype=np.float64)
+JOINT_CENTER = 0.5 * (JOINT_LOW + JOINT_HIGH)
+JOINT_HALF_RANGE = 0.5 * (JOINT_HIGH - JOINT_LOW)
+
+MAX_REACH = 0.59
+TARGET_TOLERANCE = 0.035
+MIN_PUNCH_SPEED = 1.0
+
+
+def _name_id(model, object_type, name):
+    object_id = mujoco.mj_name2id(model, object_type, name)
+    if object_id == -1:
+        raise RuntimeError(f"Could not find {object_type} named '{name}'")
+    return object_id
+
+
+def _norm(vector):
+    return float(np.linalg.norm(vector))
+
+
+def _unit(vector):
+    length = _norm(vector)
+    if length < 1e-8:
+        return np.zeros_like(vector)
+    return vector / length
+
+
+class PunchArmEnv:
+    """Small MuJoCo RL environment for learning a fast arm punch.
+
+    Action:
+        Three values in [-1, 1]. They change the commanded positions of:
+        shoulder yaw, shoulder pitch, and elbow bend.
+
+    Reward:
+        Dense distance/progress terms, a small wind-up reward for moving away
+        from the target early, and a large hit bonus scaled by impact velocity.
+    """
+
+    def __init__(
+        self,
+        model_path=MODEL_PATH,
+        episode_steps=180,
+        frame_skip=2,
+        randomize_target=True,
+        seed=None,
+    ):
+        self.model = mujoco.MjModel.from_xml_path(str(model_path))
+        self.data = mujoco.MjData(self.model)
+        self.episode_steps = episode_steps
+        self.frame_skip = frame_skip
+        self.randomize_target = randomize_target
+        self.rng = np.random.default_rng(seed)
+
+        self.action_size = 3
+        self.observation_size = 25
+        self.action_dt = self.model.opt.timestep * self.frame_skip
+        self.max_command_speed = np.array([3.0, 5.0, 6.0], dtype=np.float64)
+
+        self.actuator_ids = np.array(
+            [
+                _name_id(
+                    self.model,
+                    mujoco.mjtObj.mjOBJ_ACTUATOR,
+                    "shoulder_yaw_position",
+                ),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "joint1_position"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "joint2_position"),
+            ],
+            dtype=np.int32,
+        )
+        self.end_effector_site_id = _name_id(
+            self.model, mujoco.mjtObj.mjOBJ_SITE, "end_effector"
+        )
+        self.target_site_id = _name_id(
+            self.model, mujoco.mjtObj.mjOBJ_SITE, "target_site"
+        )
+        self.target_body_id = _name_id(
+            self.model, mujoco.mjtObj.mjOBJ_BODY, "target"
+        )
+
+        self.commanded = LOW_GUARD_POSE.copy()
+        self.previous_end_effector_pos = np.zeros(3, dtype=np.float64)
+        self.steps = 0
+        self.max_windup_speed = 0.0
+        self.best_distance = float("inf")
+
+    def reset(self, seed=None, target=None):
+        if seed is not None:
+            self.rng = np.random.default_rng(seed)
+
+        mujoco.mj_resetData(self.model, self.data)
+        self.commanded = LOW_GUARD_POSE.copy()
+        self.data.qpos[:3] = LOW_GUARD_POSE
+        self.data.qvel[:] = 0.0
+        self.data.ctrl[self.actuator_ids] = self.commanded
+
+        if target is None:
+            target = self._sample_target() if self.randomize_target else None
+        if target is not None:
+            self.model.body_pos[self.target_body_id, :3] = self._clamp_target(target)
+
+        mujoco.mj_forward(self.model, self.data)
+
+        self.steps = 0
+        self.max_windup_speed = 0.0
+        self.previous_end_effector_pos = self.end_effector_pos.copy()
+        self.best_distance = self.distance_to_target
+        return self.observation
+
+    def step(self, action):
+        action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
+        start_pos = self.end_effector_pos.copy()
+        target_pos = self.target_pos.copy()
+        direction_to_target = _unit(target_pos - start_pos)
+        previous_distance = _norm(target_pos - start_pos)
+
+        self.commanded += action * self.max_command_speed * self.action_dt
+        self.commanded = np.clip(self.commanded, JOINT_LOW, JOINT_HIGH)
+        self.data.ctrl[self.actuator_ids] = self.commanded
+
+        for _ in range(self.frame_skip):
+            mujoco.mj_step(self.model, self.data)
+
+        self.steps += 1
+
+        end_pos = self.end_effector_pos.copy()
+        end_velocity = (end_pos - start_pos) / self.action_dt
+        distance = _norm(self.target_pos - end_pos)
+        progress = previous_distance - distance
+        forward_speed = float(np.dot(end_velocity, direction_to_target))
+        punch_speed = max(forward_speed, 0.0)
+        windup_speed = max(-forward_speed, 0.0)
+
+        if self.steps < 55 and previous_distance > 0.12:
+            self.max_windup_speed = max(self.max_windup_speed, windup_speed)
+
+        reward = 0.0
+        reward += 9.0 * progress
+        reward -= 1.4 * distance
+        reward += 0.15 * punch_speed
+        reward += 0.08 * self.max_windup_speed
+        reward -= 0.015 * float(np.dot(action, action))
+        reward -= 0.001 * float(np.dot(self.data.qvel[:3], self.data.qvel[:3]))
+
+        hit = distance <= TARGET_TOLERANCE
+        terminated = hit
+        truncated = self.steps >= self.episode_steps
+
+        if hit:
+            reward += 25.0
+            reward += 14.0 * punch_speed
+            reward += 5.0 * self.max_windup_speed
+            if punch_speed < MIN_PUNCH_SPEED:
+                reward -= 10.0
+
+        self.best_distance = min(self.best_distance, distance)
+        self.previous_end_effector_pos = end_pos
+
+        info = {
+            "distance": distance,
+            "hit": hit,
+            "impact_speed": punch_speed if hit else 0.0,
+            "forward_speed": punch_speed,
+            "max_windup_speed": self.max_windup_speed,
+            "best_distance": self.best_distance,
+            "target": self.target_pos.copy(),
+        }
+        return self.observation, reward, terminated, truncated, info
+
+    @property
+    def target_pos(self):
+        return self.data.site_xpos[self.target_site_id].copy()
+
+    @property
+    def end_effector_pos(self):
+        return self.data.site_xpos[self.end_effector_site_id].copy()
+
+    @property
+    def distance_to_target(self):
+        return _norm(self.target_pos - self.end_effector_pos)
+
+    @property
+    def observation(self):
+        rel_target = (self.target_pos - self.end_effector_pos) / MAX_REACH
+        end_velocity = (
+            self.end_effector_pos - self.previous_end_effector_pos
+        ) / max(self.action_dt, 1e-8)
+        qpos_norm = (self.data.qpos[:3] - JOINT_CENTER) / JOINT_HALF_RANGE
+        command_norm = (self.commanded - JOINT_CENTER) / JOINT_HALF_RANGE
+
+        return np.concatenate(
+            [
+                qpos_norm,
+                0.15 * self.data.qvel[:3],
+                command_norm,
+                self.target_pos / MAX_REACH,
+                self.end_effector_pos / MAX_REACH,
+                rel_target,
+                0.20 * end_velocity,
+                np.array(
+                    [
+                        self.distance_to_target / MAX_REACH,
+                        self.steps / self.episode_steps,
+                        self.max_windup_speed / 5.0,
+                        1.0,
+                    ],
+                    dtype=np.float64,
+                ),
+            ]
+        ).astype(np.float32)
+
+    def _sample_target(self):
+        return np.array(
+            [
+                self.rng.uniform(0.34, 0.52),
+                self.rng.uniform(-0.18, 0.18),
+                self.rng.uniform(0.08, 0.32),
+            ],
+            dtype=np.float64,
+        )
+
+    def _clamp_target(self, target):
+        target = np.asarray(target, dtype=np.float64).copy()
+        distance = _norm(target)
+        if distance > MAX_REACH:
+            target *= MAX_REACH / distance
+        return target

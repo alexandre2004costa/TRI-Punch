@@ -1,0 +1,95 @@
+import argparse
+import time
+from pathlib import Path
+
+import mujoco
+import mujoco.viewer
+import numpy as np
+
+from punch_env import PunchArmEnv
+from train_punch_rl import MLPPolicy
+
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_POLICY = ROOT / "punch_policy.npz"
+
+
+def load_policy(path):
+    checkpoint = np.load(path)
+    policy = MLPPolicy(
+        int(checkpoint["obs_size"]),
+        int(checkpoint["hidden_size"]),
+        int(checkpoint["action_size"]),
+    )
+    return policy, checkpoint["params"]
+
+
+def parse_target(text):
+    if text is None:
+        return None
+    values = [float(part.strip()) for part in text.split(",")]
+    if len(values) != 3:
+        raise argparse.ArgumentTypeError("target must look like: x,y,z")
+    return np.array(values, dtype=np.float64)
+
+
+def run(args):
+    policy, params = load_policy(args.policy)
+    env = PunchArmEnv(
+        episode_steps=args.episode_steps,
+        frame_skip=args.frame_skip,
+        randomize_target=args.target is None,
+        seed=args.seed,
+    )
+    obs = env.reset(seed=args.seed, target=args.target)
+
+    print(
+        "Watching learned policy\n"
+        "  Close the viewer to stop.\n"
+        "  A hit prints impact speed in the terminal.\n"
+    )
+
+    with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
+        while viewer.is_running():
+            step_start = time.time()
+            action = policy.act(params, obs)
+            obs, _, terminated, truncated, info = env.step(action)
+            viewer.sync()
+
+            if terminated:
+                print(
+                    "PUNCH HIT "
+                    f"(impact speed {info['impact_speed']:.2f} m/s, "
+                    f"wind-up speed {info['max_windup_speed']:.2f} m/s)."
+                )
+                time.sleep(0.7)
+                obs = env.reset()
+            elif truncated:
+                print(
+                    "Episode ended without hit "
+                    f"(best distance {info['best_distance']:.3f} m)."
+                )
+                obs = env.reset()
+
+            elapsed = time.time() - step_start
+            if elapsed < env.action_dt:
+                time.sleep(env.action_dt - elapsed)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Replay a trained punch policy.")
+    parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
+    parser.add_argument("--episode-steps", type=int, default=180)
+    parser.add_argument("--frame-skip", type=int, default=2)
+    parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument(
+        "--target",
+        type=parse_target,
+        default=None,
+        help="Optional fixed target as x,y,z, for example: 0.42,0.0,0.18",
+    )
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    run(parse_args())
