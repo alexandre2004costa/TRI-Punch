@@ -94,6 +94,33 @@ Replay a specific checkpoint:
 python watch_punch_policy.py --policy models/punch_policy_ppo_240000_steps
 ```
 
+### 4. Train the duel experiment
+
+This runs the new two-humanoid setup:
+- fighter A is PPO-controlled,
+- fighter B is a scripted opponent,
+- the first fighter to hit the other in the head wins.
+
+```bash
+python train_duel_rl.py
+```
+
+This saves:
+- the final duel policy in `models/duel_policy_ppo.zip`
+- periodic duel checkpoints in `models/`
+
+### 5. Watch the duel experiment
+
+```bash
+python watch_duel_policy.py
+```
+
+Replay more slowly:
+
+```bash
+python watch_duel_policy.py --slowdown 2.0
+```
+
 ## Training Arguments
 
 Use `python train_punch_rl.py --help` to see the full CLI.
@@ -142,6 +169,50 @@ Use `python watch_punch_policy.py --help` to see the full CLI.
 - `--seed`: reset seed used for replay. Default: `11`
 - `--slowdown`: viewer slowdown factor. `2.0` means half speed. Default: `1.0`
 - `--target`: optional fixed opponent face target as `x,y,z`. Default: random target
+
+## Duel Training Arguments
+
+Use `python train_duel_rl.py --help` to see the full CLI.
+
+- `--total-timesteps`: total PPO environment steps to train for. Default: `300000`
+- `--episode-steps`: hard maximum duel length. Default: `140`
+- `--frame-skip`: MuJoCo steps per control step. Default: `2`
+- `--opponent-delay-min`: minimum steps before the scripted opponent starts its attack. Default: `12`
+- `--opponent-delay-max`: maximum steps before the scripted opponent starts its attack. Default: `30`
+- `--opponent-windup-steps`: scripted opponent windup duration. Default: `14`
+- `--opponent-punch-steps`: scripted opponent punch duration. Default: `18`
+- `--opponent-recover-steps`: scripted opponent recovery duration. Default: `12`
+- `--hidden-size`: hidden width for each MLP layer. Default: `96`
+- `--learning-rate`: PPO learning rate. Default: `3e-4`
+- `--n-steps`: rollout length before PPO updates. Default: `1024`
+- `--batch-size`: minibatch size. Default: `256`
+- `--n-epochs`: PPO optimization epochs per rollout. Default: `10`
+- `--gamma`: reward discount factor. Default: `0.99`
+- `--gae-lambda`: GAE lambda. Default: `0.95`
+- `--clip-range`: PPO clipping range. Default: `0.2`
+- `--ent-coef`: entropy bonus coefficient. Default: `0.0`
+- `--vf-coef`: value loss coefficient. Default: `0.5`
+- `--max-grad-norm`: gradient clipping norm. Default: `0.5`
+- `--checkpoint-freq`: save a checkpoint every N training steps. Default: `25000`
+- `--eval-episodes`: number of final evaluation episodes after training. Default: `12`
+- `--seed`: random seed. Default: `7`
+- `--output`: base path for the saved final duel model. Default: `models/duel_policy_ppo`
+- `--tensorboard-log`: optional directory for TensorBoard logs. Default: not set
+
+## Duel Watch Arguments
+
+Use `python watch_duel_policy.py --help` to see the full CLI.
+
+- `--policy`: path to the duel PPO model to load. Default: `models/duel_policy_ppo`
+- `--episode-steps`: hard maximum duel length. Default: `140`
+- `--frame-skip`: MuJoCo steps per control step. Default: `2`
+- `--opponent-delay-min`: minimum steps before the scripted opponent starts its attack. Default: `12`
+- `--opponent-delay-max`: maximum steps before the scripted opponent starts its attack. Default: `30`
+- `--opponent-windup-steps`: scripted opponent windup duration. Default: `14`
+- `--opponent-punch-steps`: scripted opponent punch duration. Default: `18`
+- `--opponent-recover-steps`: scripted opponent recovery duration. Default: `12`
+- `--seed`: reset seed used for replay. Default: `11`
+- `--slowdown`: viewer slowdown factor. `2.0` means half speed. Default: `1.0`
 
 ## Typical Workflow
 
