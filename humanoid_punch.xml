@@ -158,8 +158,13 @@
     </body>
 
     <body name="target" pos="0.42 0 0.18">
-      <geom name="target_geom" type="sphere" size="0.04" rgba="1 0.85 0.05 0.85" contype="0" conaffinity="0"/>
-      <site name="target_site" type="sphere" size="0.025" rgba="1 0.35 0.05 1"/>
+      <site name="target_site" type="sphere" pos="0.03 0 0" size="0.03" rgba="1 0.2 0.2 0.2"/>
+      <geom name="opponent_face_target_geom" type="sphere" pos="0.03 0 0" size="0.085" rgba="1 0.2 0.2 0.28" contype="0" conaffinity="0"/>
+      <geom name="opponent_head_geom" type="sphere" pos="0.055 0 0" size="0.09" rgba="0.75 0.62 0.50 0.55" contype="0" conaffinity="0"/>
+      <geom name="opponent_nose_geom" type="sphere" pos="0.0 0 0.005" size="0.012" rgba="0.95 0.55 0.45 0.9" contype="0" conaffinity="0"/>
+      <geom name="opponent_torso_geom" type="capsule" fromto="0.11 0 -0.12 0.16 0 -0.34" size="0.085" rgba="0.16 0.22 0.32 0.45" contype="0" conaffinity="0"/>
+      <geom name="opponent_shoulder_left_geom" type="sphere" pos="0.12 0.13 -0.12" size="0.04" rgba="0.16 0.22 0.32 0.45" contype="0" conaffinity="0"/>
+      <geom name="opponent_shoulder_right_geom" type="sphere" pos="0.12 -0.13 -0.12" size="0.04" rgba="0.16 0.22 0.32 0.45" contype="0" conaffinity="0"/>
     </body>
   </worldbody>
 

@@ -20,6 +20,9 @@ def build_env(args):
         frame_skip=args.frame_skip,
         randomize_target=True,
         seed=args.seed,
+        strike_deadline_steps=args.strike_deadline_steps,
+        strike_window_steps=args.strike_window_steps,
+        strike_commit_speed=args.strike_commit_speed,
     )
     return Monitor(env)
 
@@ -90,6 +93,9 @@ def parse_args():
     parser.add_argument("--total-timesteps", type=int, default=250_000)
     parser.add_argument("--episode-steps", type=int, default=180)
     parser.add_argument("--frame-skip", type=int, default=2)
+    parser.add_argument("--strike-deadline-steps", type=int, default=70)
+    parser.add_argument("--strike-window-steps", type=int, default=28)
+    parser.add_argument("--strike-commit-speed", type=float, default=0.75)
     parser.add_argument("--hidden-size", type=int, default=64)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--n-steps", type=int, default=1024)

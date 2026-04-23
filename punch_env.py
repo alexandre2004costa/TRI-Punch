@@ -16,7 +16,7 @@ JOINT_CENTER = 0.5 * (JOINT_LOW + JOINT_HIGH)
 JOINT_HALF_RANGE = 0.5 * (JOINT_HIGH - JOINT_LOW)
 
 MAX_REACH = 0.59
-TARGET_TOLERANCE = 0.035
+FACE_TARGET_RADIUS = 0.085
 MIN_PUNCH_SPEED = 1.0
 
 
@@ -38,6 +38,11 @@ def _unit(vector):
     return vector / length
 
 
+def _distance_to_sphere(point, center, radius):
+    center_distance = _norm(np.asarray(point, dtype=np.float64) - np.asarray(center, dtype=np.float64))
+    return max(0.0, center_distance - radius)
+
+
 class PunchArmEnv(gym.Env):
     """Small MuJoCo RL environment for learning a fast arm punch.
 
@@ -47,7 +52,9 @@ class PunchArmEnv(gym.Env):
 
     Reward:
         Dense distance/progress terms, a small wind-up reward for moving away
-        from the target early, and a large hit bonus scaled by impact velocity.
+        from the opponent face early, and a large hit bonus scaled by impact
+        velocity. Episodes are structured as a short setup phase followed by
+        one committed punch window.
     """
 
     metadata = {"render_modes": []}
@@ -59,6 +66,9 @@ class PunchArmEnv(gym.Env):
         frame_skip=2,
         randomize_target=True,
         seed=None,
+        strike_deadline_steps=70,
+        strike_window_steps=28,
+        strike_commit_speed=0.75,
     ):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
@@ -66,6 +76,9 @@ class PunchArmEnv(gym.Env):
         self.frame_skip = frame_skip
         self.randomize_target = randomize_target
         self.rng = np.random.default_rng(seed)
+        self.strike_deadline_steps = strike_deadline_steps
+        self.strike_window_steps = strike_window_steps
+        self.strike_commit_speed = strike_commit_speed
 
         self.action_size = 3
         self.observation_size = 25
@@ -127,6 +140,8 @@ class PunchArmEnv(gym.Env):
         self.steps = 0
         self.max_windup_speed = 0.0
         self.best_distance = float("inf")
+        self.strike_committed = False
+        self.strike_steps = 0
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -152,6 +167,8 @@ class PunchArmEnv(gym.Env):
         self.max_windup_speed = 0.0
         self.previous_end_effector_pos = self.end_effector_pos.copy()
         self.best_distance = self.distance_to_target
+        self.strike_committed = False
+        self.strike_steps = 0
         return self.observation, self._info(
             distance=self.best_distance,
             hit=False,
@@ -164,7 +181,7 @@ class PunchArmEnv(gym.Env):
         start_pos = self.end_effector_pos.copy()
         target_pos = self.target_pos.copy()
         direction_to_target = _unit(target_pos - start_pos)
-        previous_distance = _norm(target_pos - start_pos)
+        previous_distance = self.distance_to_face(start_pos)
 
         self.commanded += action * self.max_command_speed * self.action_dt
         self.commanded = np.clip(self.commanded, JOINT_LOW, JOINT_HIGH)
@@ -177,7 +194,7 @@ class PunchArmEnv(gym.Env):
 
         end_pos = self.end_effector_pos.copy()
         end_velocity = (end_pos - start_pos) / self.action_dt
-        distance = _norm(self.target_pos - end_pos)
+        distance = self.distance_to_face(end_pos)
         progress = previous_distance - distance
         forward_speed = float(np.dot(end_velocity, direction_to_target))
         punch_speed = max(forward_speed, 0.0)
@@ -185,6 +202,17 @@ class PunchArmEnv(gym.Env):
 
         if self.steps < 55 and previous_distance > 0.12:
             self.max_windup_speed = max(self.max_windup_speed, windup_speed)
+
+        if (
+            not self.strike_committed
+            and self.steps >= 8
+            and punch_speed >= self.strike_commit_speed
+        ):
+            self.strike_committed = True
+            self.strike_steps = 0
+
+        if self.strike_committed:
+            self.strike_steps += 1
 
         reward = 0.0
         reward += 9.0 * progress
@@ -195,9 +223,16 @@ class PunchArmEnv(gym.Env):
         arm_qvel = self.data.qvel[self.qvel_adr]
         reward -= 0.001 * float(np.dot(arm_qvel, arm_qvel))
 
-        hit = distance <= TARGET_TOLERANCE
+        hit = distance <= 1e-6
         terminated = hit
-        truncated = self.steps >= self.episode_steps
+        timed_out = self.steps >= self.episode_steps
+        missed_deadline = (
+            not self.strike_committed and self.steps >= self.strike_deadline_steps
+        )
+        strike_window_expired = (
+            self.strike_committed and self.strike_steps >= self.strike_window_steps
+        )
+        truncated = timed_out or missed_deadline or strike_window_expired
 
         if hit:
             reward += 25.0
@@ -205,6 +240,10 @@ class PunchArmEnv(gym.Env):
             reward += 5.0 * self.max_windup_speed
             if punch_speed < MIN_PUNCH_SPEED:
                 reward -= 10.0
+        elif missed_deadline:
+            reward -= 8.0
+        elif strike_window_expired:
+            reward -= 12.0
 
         self.best_distance = min(self.best_distance, distance)
         self.previous_end_effector_pos = end_pos
@@ -214,10 +253,22 @@ class PunchArmEnv(gym.Env):
             hit=hit,
             punch_speed=punch_speed,
             windup_speed=self.max_windup_speed,
+            timed_out=timed_out,
+            missed_deadline=missed_deadline,
+            strike_window_expired=strike_window_expired,
         )
         return self.observation, reward, terminated, truncated, info
 
-    def _info(self, distance, hit, punch_speed, windup_speed):
+    def _info(
+        self,
+        distance,
+        hit,
+        punch_speed,
+        windup_speed,
+        timed_out=False,
+        missed_deadline=False,
+        strike_window_expired=False,
+    ):
         return {
             "distance": distance,
             "hit": hit,
@@ -226,6 +277,11 @@ class PunchArmEnv(gym.Env):
             "max_windup_speed": windup_speed,
             "best_distance": self.best_distance,
             "target": self.target_pos.copy(),
+            "strike_committed": self.strike_committed,
+            "strike_steps": self.strike_steps,
+            "timed_out": timed_out,
+            "missed_deadline": missed_deadline,
+            "strike_window_expired": strike_window_expired,
         }
 
     @property
@@ -238,7 +294,10 @@ class PunchArmEnv(gym.Env):
 
     @property
     def distance_to_target(self):
-        return _norm(self.target_pos - self.end_effector_pos)
+        return self.distance_to_face(self.end_effector_pos)
+
+    def distance_to_face(self, point):
+        return _distance_to_sphere(point, self.target_pos, FACE_TARGET_RADIUS)
 
     @property
     def observation(self):
@@ -273,9 +332,9 @@ class PunchArmEnv(gym.Env):
     def _sample_target(self):
         return np.array(
             [
-                self.rng.uniform(0.34, 0.52),
+                self.rng.uniform(0.38, 0.52),
                 self.rng.uniform(-0.18, 0.18),
-                self.rng.uniform(0.08, 0.32),
+                self.rng.uniform(0.14, 0.30),
             ],
             dtype=np.float64,
         )
