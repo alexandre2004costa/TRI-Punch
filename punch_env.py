@@ -1,7 +1,9 @@
 from pathlib import Path
 
+import gymnasium as gym
 import mujoco
 import numpy as np
+from gymnasium import spaces
 
 
 ROOT = Path(__file__).resolve().parent
@@ -36,7 +38,7 @@ def _unit(vector):
     return vector / length
 
 
-class PunchArmEnv:
+class PunchArmEnv(gym.Env):
     """Small MuJoCo RL environment for learning a fast arm punch.
 
     Action:
@@ -47,6 +49,8 @@ class PunchArmEnv:
         Dense distance/progress terms, a small wind-up reward for moving away
         from the target early, and a large hit bonus scaled by impact velocity.
     """
+
+    metadata = {"render_modes": []}
 
     def __init__(
         self,
@@ -67,6 +71,18 @@ class PunchArmEnv:
         self.observation_size = 25
         self.action_dt = self.model.opt.timestep * self.frame_skip
         self.max_command_speed = np.array([3.0, 5.0, 6.0], dtype=np.float64)
+        self.action_space = spaces.Box(
+            low=-1.0,
+            high=1.0,
+            shape=(self.action_size,),
+            dtype=np.float32,
+        )
+        self.observation_space = spaces.Box(
+            low=-np.inf,
+            high=np.inf,
+            shape=(self.observation_size,),
+            dtype=np.float32,
+        )
 
         self.actuator_ids = np.array(
             [
@@ -112,9 +128,12 @@ class PunchArmEnv:
         self.max_windup_speed = 0.0
         self.best_distance = float("inf")
 
-    def reset(self, seed=None, target=None):
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed)
         if seed is not None:
             self.rng = np.random.default_rng(seed)
+        options = options or {}
+        target = options.get("target")
 
         mujoco.mj_resetData(self.model, self.data)
         self.commanded = LOW_GUARD_POSE.copy()
@@ -133,7 +152,12 @@ class PunchArmEnv:
         self.max_windup_speed = 0.0
         self.previous_end_effector_pos = self.end_effector_pos.copy()
         self.best_distance = self.distance_to_target
-        return self.observation
+        return self.observation, self._info(
+            distance=self.best_distance,
+            hit=False,
+            punch_speed=0.0,
+            windup_speed=self.max_windup_speed,
+        )
 
     def step(self, action):
         action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
@@ -185,16 +209,24 @@ class PunchArmEnv:
         self.best_distance = min(self.best_distance, distance)
         self.previous_end_effector_pos = end_pos
 
-        info = {
+        info = self._info(
+            distance=distance,
+            hit=hit,
+            punch_speed=punch_speed,
+            windup_speed=self.max_windup_speed,
+        )
+        return self.observation, reward, terminated, truncated, info
+
+    def _info(self, distance, hit, punch_speed, windup_speed):
+        return {
             "distance": distance,
             "hit": hit,
             "impact_speed": punch_speed if hit else 0.0,
             "forward_speed": punch_speed,
-            "max_windup_speed": self.max_windup_speed,
+            "max_windup_speed": windup_speed,
             "best_distance": self.best_distance,
             "target": self.target_pos.copy(),
         }
-        return self.observation, reward, terminated, truncated, info
 
     @property
     def target_pos(self):
