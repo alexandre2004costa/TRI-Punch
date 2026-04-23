@@ -7,7 +7,7 @@ import mujoco.viewer
 
 
 ROOT = Path(__file__).resolve().parent
-MODEL_PATH = ROOT / "arm.xml"
+MODEL_PATH = ROOT / "humanoid_punch.xml"
 
 LINK_1_LENGTH = 0.3
 LINK_2_LENGTH = 0.3
@@ -111,10 +111,10 @@ def norm(vector):
     return float(math.sqrt(vector.dot(vector)))
 
 
-def set_guard_pose(data):
-    data.qpos[:3] = LOW_GUARD_POSE
+def set_guard_pose(data, arm_qpos_adr, arm_actuator_ids):
+    data.qpos[arm_qpos_adr] = LOW_GUARD_POSE
     data.qvel[:] = 0.0
-    data.ctrl[:3] = LOW_GUARD_POSE
+    data.ctrl[arm_actuator_ids] = LOW_GUARD_POSE
 
 
 def main():
@@ -130,11 +130,25 @@ def main():
     elbow_actuator_id = named_id(
         model, mujoco.mjtObj.mjOBJ_ACTUATOR, "joint2_position"
     )
+    shoulder_yaw_joint_id = named_id(model, mujoco.mjtObj.mjOBJ_JOINT, "shoulder_yaw")
+    shoulder_pitch_joint_id = named_id(model, mujoco.mjtObj.mjOBJ_JOINT, "joint1")
+    elbow_joint_id = named_id(model, mujoco.mjtObj.mjOBJ_JOINT, "joint2")
     end_effector_site_id = named_id(
         model, mujoco.mjtObj.mjOBJ_SITE, "end_effector"
     )
     target_site_id = named_id(model, mujoco.mjtObj.mjOBJ_SITE, "target_site")
     target_body_id = named_id(model, mujoco.mjtObj.mjOBJ_BODY, "target")
+
+    arm_qpos_adr = [
+        model.jnt_qposadr[shoulder_yaw_joint_id],
+        model.jnt_qposadr[shoulder_pitch_joint_id],
+        model.jnt_qposadr[elbow_joint_id],
+    ]
+    arm_actuator_ids = [
+        shoulder_yaw_actuator_id,
+        shoulder_pitch_actuator_id,
+        elbow_actuator_id,
+    ]
 
     reached_target = False
     previous_end_effector_pos = None
@@ -164,7 +178,7 @@ def main():
     def reset():
         nonlocal reached_target, previous_end_effector_pos, commanded_joint_targets
         mujoco.mj_resetData(model, data)
-        set_guard_pose(data)
+        set_guard_pose(data, arm_qpos_adr, arm_actuator_ids)
         commanded_joint_targets = list(LOW_GUARD_POSE)
         mujoco.mj_forward(model, data)
         reached_target = False
@@ -197,7 +211,7 @@ def main():
     )
 
     with mujoco.viewer.launch_passive(model, data, key_callback=key_callback) as viewer:
-        set_guard_pose(data)
+        set_guard_pose(data, arm_qpos_adr, arm_actuator_ids)
         mujoco.mj_forward(model, data)
         previous_end_effector_pos = data.site_xpos[end_effector_site_id].copy()
 

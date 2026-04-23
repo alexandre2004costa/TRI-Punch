@@ -5,7 +5,7 @@ import numpy as np
 
 
 ROOT = Path(__file__).resolve().parent
-MODEL_PATH = ROOT / "arm.xml"
+MODEL_PATH = ROOT / "humanoid_punch.xml"
 
 LOW_GUARD_POSE = np.array([0.0, 0.75, 1.0], dtype=np.float64)
 JOINT_LOW = np.array([-0.9, -1.4, 0.05], dtype=np.float64)
@@ -80,6 +80,22 @@ class PunchArmEnv:
             ],
             dtype=np.int32,
         )
+        self.joint_ids = np.array(
+            [
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "shoulder_yaw"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "joint1"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "joint2"),
+            ],
+            dtype=np.int32,
+        )
+        self.qpos_adr = np.array(
+            [self.model.jnt_qposadr[joint_id] for joint_id in self.joint_ids],
+            dtype=np.int32,
+        )
+        self.qvel_adr = np.array(
+            [self.model.jnt_dofadr[joint_id] for joint_id in self.joint_ids],
+            dtype=np.int32,
+        )
         self.end_effector_site_id = _name_id(
             self.model, mujoco.mjtObj.mjOBJ_SITE, "end_effector"
         )
@@ -102,7 +118,7 @@ class PunchArmEnv:
 
         mujoco.mj_resetData(self.model, self.data)
         self.commanded = LOW_GUARD_POSE.copy()
-        self.data.qpos[:3] = LOW_GUARD_POSE
+        self.data.qpos[self.qpos_adr] = LOW_GUARD_POSE
         self.data.qvel[:] = 0.0
         self.data.ctrl[self.actuator_ids] = self.commanded
 
@@ -152,7 +168,8 @@ class PunchArmEnv:
         reward += 0.15 * punch_speed
         reward += 0.08 * self.max_windup_speed
         reward -= 0.015 * float(np.dot(action, action))
-        reward -= 0.001 * float(np.dot(self.data.qvel[:3], self.data.qvel[:3]))
+        arm_qvel = self.data.qvel[self.qvel_adr]
+        reward -= 0.001 * float(np.dot(arm_qvel, arm_qvel))
 
         hit = distance <= TARGET_TOLERANCE
         terminated = hit
@@ -197,13 +214,13 @@ class PunchArmEnv:
         end_velocity = (
             self.end_effector_pos - self.previous_end_effector_pos
         ) / max(self.action_dt, 1e-8)
-        qpos_norm = (self.data.qpos[:3] - JOINT_CENTER) / JOINT_HALF_RANGE
+        qpos_norm = (self.data.qpos[self.qpos_adr] - JOINT_CENTER) / JOINT_HALF_RANGE
         command_norm = (self.commanded - JOINT_CENTER) / JOINT_HALF_RANGE
 
         return np.concatenate(
             [
                 qpos_norm,
-                0.15 * self.data.qvel[:3],
+                0.15 * self.data.qvel[self.qvel_adr],
                 command_norm,
                 self.target_pos / MAX_REACH,
                 self.end_effector_pos / MAX_REACH,
