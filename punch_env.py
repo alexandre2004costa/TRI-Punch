@@ -7,9 +7,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = ROOT / "humanoid_punch.xml"
 
-LOW_GUARD_POSE = np.array([0.0, 0.75, 1.0], dtype=np.float64)
-JOINT_LOW = np.array([-0.9, -1.4, 0.05], dtype=np.float64)
-JOINT_HIGH = np.array([0.9, 1.4, 2.45], dtype=np.float64)
+LOW_GUARD_POSE = np.array([0.109, -0.067, -0.7], dtype=np.float64)
+JOINT_LOW = np.array([-1.4835, -1.4835, -1.7453], dtype=np.float64)
+JOINT_HIGH = np.array([1.0472, 1.0472, 0.8727], dtype=np.float64)
 JOINT_CENTER = 0.5 * (JOINT_LOW + JOINT_HIGH)
 JOINT_HALF_RANGE = 0.5 * (JOINT_HIGH - JOINT_LOW)
 

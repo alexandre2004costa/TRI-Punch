@@ -47,6 +47,7 @@ def run(args):
         "Watching learned policy\n"
         "  Close the viewer to stop.\n"
         "  A hit prints impact speed in the terminal.\n"
+        f"  Playback slowdown: {args.slowdown:.2f}x.\n"
     )
 
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
@@ -72,8 +73,9 @@ def run(args):
                 obs = env.reset()
 
             elapsed = time.time() - step_start
-            if elapsed < env.action_dt:
-                time.sleep(env.action_dt - elapsed)
+            frame_time = env.action_dt * args.slowdown
+            if elapsed < frame_time:
+                time.sleep(frame_time - elapsed)
 
 
 def parse_args():
@@ -82,6 +84,12 @@ def parse_args():
     parser.add_argument("--episode-steps", type=int, default=180)
     parser.add_argument("--frame-skip", type=int, default=2)
     parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument(
+        "--slowdown",
+        type=float,
+        default=1.0,
+        help="Wall-clock slowdown factor for replay. 2.0 plays at half speed.",
+    )
     parser.add_argument(
         "--target",
         type=parse_target,

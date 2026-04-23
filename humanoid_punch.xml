@@ -121,17 +121,22 @@
       </body>
 
       <body name="punch_arm_right" pos="0 -.17 .06">
-        <joint name="shoulder_yaw" type="hinge" axis="0 0 1" range="-0.9 0.9" limited="true" damping="1.2" armature="0.02"/>
-        <geom name="punch_shoulder" type="sphere" size="0.05" rgba="0.7 0.2 0.2 1" contype="0" conaffinity="0"/>
+        <joint name="shoulder_yaw" axis="2 1 1" range="-1.4835 1.0472"/>
+        <joint name="joint1" axis="0 -1 1" range="-1.4835 1.0472"/>
+        <geom name="punch_upper_arm_geom" fromto="0 0 0 .16 -.16 -.16" class="arm_upper" rgba="0.80 0.60 0.40 0.22"/>
+        <geom name="punch_shoulder_inside" type="sphere" pos="0 0.03 0" size="0.024" rgba="1.0 0.15 0.15 1" contype="0" conaffinity="0"/>
+        <geom name="punch_upper_arm_inside" type="capsule" fromto="0 0.018 0 .16 -.142 -.16" size="0.017" rgba="1.0 0.15 0.15 1" contype="0" conaffinity="0"/>
+        <geom name="punch_upper_arm_outside" type="capsule" fromto="0 -0.018 0 .16 -.178 -.16" size="0.008" rgba="0.25 0.90 1.0 1" contype="0" conaffinity="0"/>
 
-        <body name="punch_link1" pos="0 0 0">
-          <joint name="joint1" type="hinge" axis="0 1 0" range="-1.4 1.4" limited="true" damping="1.5" armature="0.02"/>
-          <geom name="punch_link1_geom" type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" rgba="0.2 0.2 0.7 1" contype="0" conaffinity="0"/>
+        <body name="punch_lower_arm_right" pos=".18 -.18 -.18">
+          <joint name="joint2" axis="0 -1 1" range="-1.7453 0.8727" stiffness="0"/>
+          <geom name="punch_lower_arm_geom" fromto=".01 .01 .01 .17 .17 .17" class="arm_lower" rgba="0.80 0.60 0.40 0.22"/>
+          <geom name="punch_lower_arm_inside" type="capsule" fromto=".01 .022 .01 .17 .182 .17" size="0.013" rgba="1.0 0.15 0.15 1" contype="0" conaffinity="0"/>
+          <geom name="punch_lower_arm_outside" type="capsule" fromto=".01 -0.002 .01 .17 .158 .17" size="0.006" rgba="0.25 0.90 1.0 1" contype="0" conaffinity="0"/>
 
-          <body name="punch_link2" pos="0.3 0 0">
-            <joint name="joint2" type="hinge" axis="0 1 0" range="0.05 2.45" limited="true" damping="1.0" armature="0.015"/>
-            <geom name="punch_link2_geom" type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" rgba="0.2 0.7 0.2 1" contype="0" conaffinity="0"/>
-            <site name="end_effector" pos="0.3 0 0" size="0.02" rgba="1 1 1 1"/>
+          <body name="punch_hand_right" pos=".18 .18 .18">
+            <geom name="punch_hand_geom" zaxis="1 1 1" class="hand" rgba="0.80 0.60 0.40 0.22"/>
+            <site name="end_effector" pos="0 0 0" size="0.022" rgba="1 1 1 1"/>
           </body>
         </body>
       </body>
@@ -197,8 +202,8 @@
     <position name="hold_shoulder2_left" joint="shoulder2_left" ctrlrange="-1.4835 1.0472" kp="180"/>
     <position name="hold_elbow_left" joint="elbow_left" ctrlrange="-1.7453 0.8727" kp="160"/>
 
-    <position name="shoulder_yaw_position" joint="shoulder_yaw" ctrlrange="-0.9 0.9" kp="80.0" forcelimited="true" forcerange="-120 120"/>
-    <position name="joint1_position" joint="joint1" ctrlrange="-1.4 1.4" kp="120.0" forcelimited="true" forcerange="-180 180"/>
-    <position name="joint2_position" joint="joint2" ctrlrange="0.05 2.45" kp="120.0" forcelimited="true" forcerange="-140 140"/>
+    <position name="shoulder_yaw_position" joint="shoulder_yaw" ctrlrange="-1.4835 1.0472" kp="80.0" forcelimited="true" forcerange="-120 120"/>
+    <position name="joint1_position" joint="joint1" ctrlrange="-1.4835 1.0472" kp="120.0" forcelimited="true" forcerange="-180 180"/>
+    <position name="joint2_position" joint="joint2" ctrlrange="-1.7453 0.8727" kp="120.0" forcelimited="true" forcerange="-140 140"/>
   </actuator>
 </mujoco>

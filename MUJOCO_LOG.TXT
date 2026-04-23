@@ -1,3 +1,15 @@
 Thu Apr 23 14:26:24 2026
 ERROR: mj_copyDataVisual: attempting to copy mjData while stack is in use
 
+Thu Apr 23 16:32:09 2026
+WARNING: Nan, Inf or huge value in QACC at DOF 17. The simulation is unstable. Time = 1.4400.
+
+Thu Apr 23 16:33:18 2026
+WARNING: Nan, Inf or huge value in QACC at DOF 17. The simulation is unstable. Time = 1.3700.
+
+Thu Apr 23 16:33:30 2026
+WARNING: Nan, Inf or huge value in QACC at DOF 16. The simulation is unstable. Time = 1.6800.
+
+Thu Apr 23 16:33:40 2026
+WARNING: Nan, Inf or huge value in QACC at DOF 15. The simulation is unstable. Time = 1.4700.
+
