@@ -20,9 +20,6 @@ def build_env(args):
         frame_skip=args.frame_skip,
         randomize_target=True,
         seed=args.seed,
-        strike_deadline_steps=args.strike_deadline_steps,
-        strike_window_steps=args.strike_window_steps,
-        strike_commit_speed=args.strike_commit_speed,
     )
     return Monitor(env)
 
@@ -35,25 +32,33 @@ def train(args):
     env = build_env(args)
     eval_env = build_env(args)
 
-    policy_kwargs = {"net_arch": [args.hidden_size, args.hidden_size]}
-    model = PPO(
-        policy="MlpPolicy",
-        env=env,
-        learning_rate=args.learning_rate,
-        n_steps=args.n_steps,
-        batch_size=args.batch_size,
-        n_epochs=args.n_epochs,
-        gamma=args.gamma,
-        gae_lambda=args.gae_lambda,
-        clip_range=args.clip_range,
-        ent_coef=args.ent_coef,
-        vf_coef=args.vf_coef,
-        max_grad_norm=args.max_grad_norm,
-        policy_kwargs=policy_kwargs,
-        verbose=1,
-        seed=args.seed,
-        tensorboard_log=str(args.tensorboard_log) if args.tensorboard_log else None,
-    )
+    if args.resume_from is not None:
+        model = PPO.load(args.resume_from, env=env)
+        model.set_env(env)
+        model.verbose = 1
+        if args.tensorboard_log is not None:
+            model.tensorboard_log = str(args.tensorboard_log)
+        print(f"Resuming training from {args.resume_from}")
+    else:
+        policy_kwargs = {"net_arch": [args.hidden_size, args.hidden_size]}
+        model = PPO(
+            policy="MlpPolicy",
+            env=env,
+            learning_rate=args.learning_rate,
+            n_steps=args.n_steps,
+            batch_size=args.batch_size,
+            n_epochs=args.n_epochs,
+            gamma=args.gamma,
+            gae_lambda=args.gae_lambda,
+            clip_range=args.clip_range,
+            ent_coef=args.ent_coef,
+            vf_coef=args.vf_coef,
+            max_grad_norm=args.max_grad_norm,
+            policy_kwargs=policy_kwargs,
+            verbose=1,
+            seed=args.seed,
+            tensorboard_log=str(args.tensorboard_log) if args.tensorboard_log else None,
+        )
 
     checkpoint_callback = CheckpointCallback(
         save_freq=args.checkpoint_freq,
@@ -65,6 +70,7 @@ def train(args):
         total_timesteps=args.total_timesteps,
         progress_bar=True,
         callback=checkpoint_callback,
+        reset_num_timesteps=args.resume_from is None,
     )
     model.save(args.output)
 
@@ -91,11 +97,8 @@ def parse_args():
         description="Train a MuJoCo arm punch policy with PPO."
     )
     parser.add_argument("--total-timesteps", type=int, default=250_000)
-    parser.add_argument("--episode-steps", type=int, default=180)
+    parser.add_argument("--episode-steps", type=int, default=20)
     parser.add_argument("--frame-skip", type=int, default=2)
-    parser.add_argument("--strike-deadline-steps", type=int, default=70)
-    parser.add_argument("--strike-window-steps", type=int, default=28)
-    parser.add_argument("--strike-commit-speed", type=float, default=0.75)
     parser.add_argument("--hidden-size", type=int, default=64)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--n-steps", type=int, default=1024)
@@ -111,6 +114,12 @@ def parse_args():
     parser.add_argument("--eval-episodes", type=int, default=10)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--resume-from",
+        type=Path,
+        default=None,
+        help="Optional existing PPO model path to continue training from.",
+    )
     parser.add_argument(
         "--tensorboard-log",
         type=Path,

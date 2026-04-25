@@ -19,10 +19,6 @@ MAX_REACH = 0.76
 FACE_TARGET_RADIUS = 0.085
 MIN_PUNCH_SPEED = 1.0
 MAX_FORCE_REWARD = 600.0
-REDIRECT_GRACE_STEPS = 2
-REDIRECT_MIN_SPEED = 0.25
-REDIRECT_ALIGNMENT_COS = 0.25
-REVERSE_PROGRESS_TOLERANCE = -0.004
 STANDARD_TARGET_X_RANGE = (0.38, 0.52)
 STANDARD_TARGET_Y_RANGE = (-0.18, 0.18)
 STANDARD_TARGET_Z_RANGE = (0.14, 0.30)
@@ -71,8 +67,7 @@ class PunchArmEnv(gym.Env):
     Reward:
         Dense distance/progress terms, a small wind-up reward for moving away
         from the opponent face early, and a large hit bonus scaled by impact
-        velocity. Episodes are structured as a short setup phase followed by
-        one committed punch window.
+        velocity. Episodes end only on a hit or when the time limit expires.
     """
 
     metadata = {"render_modes": []}
@@ -84,9 +79,6 @@ class PunchArmEnv(gym.Env):
         frame_skip=2,
         randomize_target=True,
         seed=None,
-        strike_deadline_steps=70,
-        strike_window_steps=28,
-        strike_commit_speed=0.75,
     ):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
@@ -94,9 +86,6 @@ class PunchArmEnv(gym.Env):
         self.frame_skip = frame_skip
         self.randomize_target = randomize_target
         self.rng = np.random.default_rng(seed)
-        self.strike_deadline_steps = strike_deadline_steps
-        self.strike_window_steps = strike_window_steps
-        self.strike_commit_speed = strike_commit_speed
 
         self.action_size = 3
         self.observation_size = 25
@@ -165,9 +154,6 @@ class PunchArmEnv(gym.Env):
         self.max_windup_speed = 0.0
         self.max_contact_force = 0.0
         self.best_distance = float("inf")
-        self.strike_committed = False
-        self.strike_steps = 0
-        self.strike_direction = np.zeros(3, dtype=np.float64)
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -194,16 +180,12 @@ class PunchArmEnv(gym.Env):
         self.max_contact_force = 0.0
         self.previous_end_effector_pos = self.end_effector_pos.copy()
         self.best_distance = self.distance_to_target
-        self.strike_committed = False
-        self.strike_steps = 0
-        self.strike_direction = np.zeros(3, dtype=np.float64)
         return self.observation, self._info(
             distance=self.best_distance,
             hit=False,
             punch_speed=0.0,
             contact_force=0.0,
             windup_speed=self.max_windup_speed,
-            throw_redirected=False,
         )
 
     def step(self, action):
@@ -238,18 +220,6 @@ class PunchArmEnv(gym.Env):
         if self.steps < 55 and previous_distance > 0.12:
             self.max_windup_speed = max(self.max_windup_speed, windup_speed)
 
-        if (
-            not self.strike_committed
-            and self.steps >= 8
-            and punch_speed >= self.strike_commit_speed
-        ):
-            self.strike_committed = True
-            self.strike_steps = 0
-            self.strike_direction = _unit(end_velocity)
-
-        if self.strike_committed:
-            self.strike_steps += 1
-
         reward = 0.0
         reward += 9.0 * progress
         reward -= 1.4 * distance
@@ -262,20 +232,9 @@ class PunchArmEnv(gym.Env):
         self.max_contact_force = max(self.max_contact_force, contact_force)
 
         hit = contact_hit
-        throw_redirected = (
-            False if hit else self._throw_redirected(end_velocity, progress)
-        )
         terminated = hit
         timed_out = self.steps >= self.episode_steps
-        missed_deadline = (
-            not self.strike_committed and self.steps >= self.strike_deadline_steps
-        )
-        strike_window_expired = (
-            self.strike_committed and self.strike_steps >= self.strike_window_steps
-        )
-        truncated = (
-            timed_out or missed_deadline or strike_window_expired or throw_redirected
-        )
+        truncated = timed_out
 
         if hit:
             reward += 25.0
@@ -284,12 +243,6 @@ class PunchArmEnv(gym.Env):
             reward += 5.0 * self.max_windup_speed
             if punch_speed < MIN_PUNCH_SPEED:
                 reward -= 10.0
-        elif missed_deadline:
-            reward -= 8.0
-        elif throw_redirected:
-            reward -= 14.0
-        elif strike_window_expired:
-            reward -= 12.0
 
         self.best_distance = min(self.best_distance, distance)
         self.previous_end_effector_pos = end_pos
@@ -300,10 +253,7 @@ class PunchArmEnv(gym.Env):
             punch_speed=punch_speed,
             contact_force=contact_force,
             windup_speed=self.max_windup_speed,
-            throw_redirected=throw_redirected,
             timed_out=timed_out,
-            missed_deadline=missed_deadline,
-            strike_window_expired=strike_window_expired,
         )
         return self.observation, reward, terminated, truncated, info
 
@@ -314,10 +264,7 @@ class PunchArmEnv(gym.Env):
         punch_speed,
         contact_force,
         windup_speed,
-        throw_redirected,
         timed_out=False,
-        missed_deadline=False,
-        strike_window_expired=False,
     ):
         return {
             "distance": distance,
@@ -330,27 +277,8 @@ class PunchArmEnv(gym.Env):
             "max_windup_speed": windup_speed,
             "best_distance": self.best_distance,
             "target": self.target_pos.copy(),
-            "strike_committed": self.strike_committed,
-            "strike_steps": self.strike_steps,
             "timed_out": timed_out,
-            "missed_deadline": missed_deadline,
-            "throw_redirected": throw_redirected,
-            "strike_window_expired": strike_window_expired,
         }
-
-    def _throw_redirected(self, end_velocity, progress):
-        if not self.strike_committed or self.strike_steps <= REDIRECT_GRACE_STEPS:
-            return False
-
-        speed = _norm(end_velocity)
-        if speed < REDIRECT_MIN_SPEED:
-            return False
-
-        moved_away = progress <= REVERSE_PROGRESS_TOLERANCE
-        alignment = float(np.dot(_unit(end_velocity), self.strike_direction))
-        sharply_changed_direction = alignment <= REDIRECT_ALIGNMENT_COS
-
-        return moved_away or sharply_changed_direction
 
     def _target_contact(self):
         contact_hit = False

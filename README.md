@@ -70,6 +70,12 @@ Example with TensorBoard logs:
 python train_punch_rl.py --tensorboard-log runs/punch
 ```
 
+Continue training from an existing PPO checkpoint:
+
+```bash
+python train_punch_rl.py --resume-from models/punch_policy_ppo --total-timesteps 250000
+```
+
 ### 3. Watch a trained policy
 
 Replay the default saved PPO model:
@@ -105,9 +111,6 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 - `--total-timesteps`: total PPO environment steps to train for. Default: `250000`
 - `--episode-steps`: hard maximum episode length. Default: `180`
 - `--frame-skip`: MuJoCo steps per control step. Default: `2`
-- `--strike-deadline-steps`: setup time allowed before a punch must commit. Default: `70`
-- `--strike-window-steps`: number of steps allowed after commitment for the punch to land. Default: `28`
-- `--strike-commit-speed`: forward speed threshold that marks the punch as committed. Default: `0.75`
 
 ### Network and PPO hyperparameters
 
@@ -129,6 +132,7 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 - `--eval-episodes`: number of final evaluation episodes after training. Default: `10`
 - `--seed`: random seed. Default: `7`
 - `--output`: base path for the saved final model. Default: `models/punch_policy_ppo`
+- `--resume-from`: optional existing PPO model path to continue training from. Default: not set
 - `--tensorboard-log`: optional directory for TensorBoard logs. Default: not set
 
 ## Watch Arguments
@@ -138,9 +142,6 @@ Use `python watch_punch_policy.py --help` to see the full CLI.
 - `--policy`: path to the PPO model to load. Default: `models/punch_policy_ppo`
 - `--episode-steps`: hard maximum episode length. Default: `180`
 - `--frame-skip`: MuJoCo steps per control step. Default: `2`
-- `--strike-deadline-steps`: setup time allowed before a punch must commit. Default: `70`
-- `--strike-window-steps`: number of steps allowed after commitment for the punch to land. Default: `28`
-- `--strike-commit-speed`: forward speed threshold that marks the punch as committed. Default: `0.75`
 - `--seed`: reset seed used for replay. Default: `11`
 - `--slowdown`: viewer slowdown factor. `2.0` means half speed. Default: `1.0`
 - `--target`: optional fixed opponent face target as `x,y,z`. Default: random target
@@ -159,10 +160,10 @@ python train_punch_rl.py
 python watch_punch_policy.py --slowdown 2.0
 ```
 
-### Train with stricter one-punch timing
+### Continue training from the latest model
 
 ```bash
-python train_punch_rl.py --strike-deadline-steps 60 --strike-window-steps 20
+python train_punch_rl.py --resume-from models/punch_policy_ppo --total-timesteps 250000
 ```
 
 ### Evaluate on one fixed face position
@@ -176,6 +177,7 @@ python watch_punch_policy.py --target 0.42,0.0,0.18 --slowdown 2.0
 - If you change the target geometry, reward logic, or episode structure, retraining is recommended.
 - Hits are detected from MuJoCo contact between `punch_hand_geom` and `opponent_head_geom`; replay prints the measured normal contact force.
 - Random target placement now mixes standard face positions with harder side, low, and high targets.
-- Once a punch commits, a sharp direction change or pull-back ends the episode as a missed throw.
+- Episodes now end only on a hit or when the episode time limit is reached.
 - The replay script expects the model path without the `.zip` suffix when using the defaults or SB3-style save paths.
 - Saved artifacts are organized under `models/` to keep the workspace cleaner.
+- When using `--resume-from`, PPO continues from the loaded weights instead of starting from scratch.
