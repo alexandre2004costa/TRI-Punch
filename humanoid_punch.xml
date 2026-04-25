@@ -135,7 +135,7 @@
           <geom name="punch_lower_arm_outside" type="capsule" fromto=".01 -0.002 .01 .17 .158 .17" size="0.006" rgba="0.25 0.90 1.0 1" contype="0" conaffinity="0"/>
 
           <body name="punch_hand_right" pos=".18 .18 .18">
-            <geom name="punch_hand_geom" zaxis="1 1 1" class="hand" rgba="0.80 0.60 0.40 0.22"/>
+            <geom name="punch_hand_geom" zaxis="1 1 1" class="hand" rgba="0.80 0.60 0.40 0.22" contype="1" conaffinity="2" condim="3" friction="1.0 0.1 0.1" solimp=".95 .99 .001" solref=".006 1"/>
             <site name="end_effector" pos="0 0 0" size="0.022" rgba="1 1 1 1"/>
           </body>
         </body>
@@ -158,10 +158,14 @@
     </body>
 
     <body name="target" pos="0.42 0 0.18">
-      <site name="target_site" type="sphere" pos="0.03 0 0" size="0.03" rgba="1 0.2 0.2 0.2"/>
-      <geom name="opponent_face_target_geom" type="sphere" pos="0.03 0 0" size="0.085" rgba="1 0.2 0.2 0.28" contype="0" conaffinity="0"/>
-      <geom name="opponent_head_geom" type="sphere" pos="0.055 0 0" size="0.09" rgba="0.75 0.62 0.50 0.55" contype="0" conaffinity="0"/>
-      <geom name="opponent_nose_geom" type="sphere" pos="0.0 0 0.005" size="0.012" rgba="0.95 0.55 0.45 0.9" contype="0" conaffinity="0"/>
+      <body name="opponent_head" pos="0 0 0">
+        <inertial pos="0.055 0 0" mass="4.0" diaginertia="0.013 0.013 0.013"/>
+        <joint name="opponent_head_slide" type="slide" axis="1 0 0" range="-0.015 0.08" damping="4" stiffness="60" limited="true"/>
+        <site name="target_site" type="sphere" pos="0.03 0 0" size="0.03" rgba="1 0.2 0.2 0.2"/>
+        <geom name="opponent_face_target_geom" type="sphere" pos="0.03 0 0" size="0.085" rgba="1 0.2 0.2 0.28" contype="0" conaffinity="0"/>
+        <geom name="opponent_head_geom" type="sphere" pos="0.055 0 0" size="0.09" rgba="0.75 0.62 0.50 0.55" contype="2" conaffinity="1" condim="3" friction="1.0 0.1 0.1" solimp=".95 .99 .001" solref=".006 1"/>
+        <geom name="opponent_nose_geom" type="sphere" pos="0.0 0 0.005" size="0.012" rgba="0.95 0.55 0.45 0.9" contype="0" conaffinity="0"/>
+      </body>
       <geom name="opponent_torso_geom" type="capsule" fromto="0.11 0 -0.12 0.16 0 -0.34" size="0.085" rgba="0.16 0.22 0.32 0.45" contype="0" conaffinity="0"/>
       <geom name="opponent_shoulder_left_geom" type="sphere" pos="0.12 0.13 -0.12" size="0.04" rgba="0.16 0.22 0.32 0.45" contype="0" conaffinity="0"/>
       <geom name="opponent_shoulder_right_geom" type="sphere" pos="0.12 -0.13 -0.12" size="0.04" rgba="0.16 0.22 0.32 0.45" contype="0" conaffinity="0"/>

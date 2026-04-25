@@ -5,13 +5,15 @@ This project trains a right-arm punching policy in MuJoCo using PPO.
 The agent learns to:
 - start from a guard pose,
 - punch toward an opponent face target,
-- commit to one punch attempt per episode,
+- adapt to wider side, low, and high target placements,
+- land through physical hand/head contact,
+- commit to one punch attempt per episode without redirecting,
 - and reset if it misses or takes too long.
 
 ## Files
 
 - `humanoid_punch.xml`: MuJoCo model with the humanoid, punch arm, and opponent face target.
-- `punch_env.py`: Gymnasium environment and reward logic.
+- `punch_env.py`: Gymnasium environment, contact-force hit detection, and reward logic.
 - `train_punch_rl.py`: PPO training entry point.
 - `watch_punch_policy.py`: Replay a trained PPO policy in the viewer.
 - `main.py`: Manual inspection mode for the arm and model.
@@ -172,5 +174,8 @@ python watch_punch_policy.py --target 0.42,0.0,0.18 --slowdown 2.0
 ## Notes
 
 - If you change the target geometry, reward logic, or episode structure, retraining is recommended.
+- Hits are detected from MuJoCo contact between `punch_hand_geom` and `opponent_head_geom`; replay prints the measured normal contact force.
+- Random target placement now mixes standard face positions with harder side, low, and high targets.
+- Once a punch commits, a sharp direction change or pull-back ends the episode as a missed throw.
 - The replay script expects the model path without the `.zip` suffix when using the defaults or SB3-style save paths.
 - Saved artifacts are organized under `models/` to keep the workspace cleaner.

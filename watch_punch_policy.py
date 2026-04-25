@@ -41,7 +41,7 @@ def run(args):
     print(
         "Watching PPO punch policy\n"
         "  Close the viewer to stop.\n"
-        "  A hit prints impact speed in the terminal.\n"
+        "  A hit prints impact speed and contact force in the terminal.\n"
         f"  Playback slowdown: {args.slowdown:.2f}x.\n"
     )
 
@@ -56,6 +56,7 @@ def run(args):
                 print(
                     "PUNCH HIT "
                     f"(impact speed {info['impact_speed']:.2f} m/s, "
+                    f"impact force {info['impact_force']:.1f} N, "
                     f"wind-up speed {info['max_windup_speed']:.2f} m/s)."
                 )
                 time.sleep(0.7)
@@ -63,6 +64,8 @@ def run(args):
             elif truncated:
                 if info["missed_deadline"]:
                     reason = "setup time expired before the punch committed"
+                elif info["throw_redirected"]:
+                    reason = "the committed punch changed direction"
                 elif info["strike_window_expired"]:
                     reason = "the one-punch window expired"
                 else:
