@@ -54,6 +54,9 @@ Default training run:
 python train_punch_rl.py
 ```
 
+By default this resumes the latest checkpoint in `models/` and keeps training until you press `Space`.
+The training target also moves forward and sideways during each episode so the policy learns to hit a dodging head.
+
 This saves:
 - the final PPO policy in `models/punch_policy_ppo.zip`
 - periodic checkpoints in `models/`
@@ -62,6 +65,12 @@ Example with custom training length:
 
 ```bash
 python train_punch_rl.py --total-timesteps 500000
+```
+
+Start a new policy instead of resuming the latest checkpoint:
+
+```bash
+python train_punch_rl.py --new-model
 ```
 
 Example with TensorBoard logs:
@@ -108,9 +117,10 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 
 ### Episode and task structure
 
-- `--total-timesteps`: total PPO environment steps to train for. Default: `250000`
-- `--episode-steps`: hard maximum episode length. Default: `180`
+- `--total-timesteps`: optional total PPO environment steps to train for. Default: train until `Space` is pressed
+- `--episode-steps`: hard maximum episode length. Default: `20`
 - `--frame-skip`: MuJoCo steps per control step. Default: `2`
+- `--static-target`: keep the opponent head still instead of moving it during training. Default: off
 
 ### Network and PPO hyperparameters
 
@@ -132,7 +142,8 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 - `--eval-episodes`: number of final evaluation episodes after training. Default: `10`
 - `--seed`: random seed. Default: `7`
 - `--output`: base path for the saved final model. Default: `models/punch_policy_ppo`
-- `--resume-from`: optional existing PPO model path to continue training from. Default: not set
+- `--resume-from`: optional existing PPO model path to continue training from. Default: latest checkpoint in `models/`
+- `--new-model`: start a fresh PPO model instead of resuming the latest checkpoint. Default: off
 - `--tensorboard-log`: optional directory for TensorBoard logs. Default: not set
 
 ## Watch Arguments
@@ -140,9 +151,10 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 Use `python watch_punch_policy.py --help` to see the full CLI.
 
 - `--policy`: path to the PPO model to load. Default: `models/punch_policy_ppo`
-- `--episode-steps`: hard maximum episode length. Default: `180`
+- `--episode-steps`: hard maximum episode length. Default: `20`
 - `--frame-skip`: MuJoCo steps per control step. Default: `2`
 - `--seed`: reset seed used for replay. Default: `11`
+- `--static-target`: keep the opponent head still instead of moving it during replay. Default: off
 - `--slowdown`: viewer slowdown factor. `2.0` means half speed. Default: `1.0`
 - `--target`: optional fixed opponent face target as `x,y,z`. Default: random target
 

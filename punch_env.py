@@ -28,6 +28,10 @@ CHALLENGE_TARGET_Y_RANGE = (-0.28, 0.28)
 CHALLENGE_SIDE_Y_RANGES = ((-0.34, -0.18), (0.18, 0.30))
 CHALLENGE_LOW_Z_RANGE = (0.05, 0.14)
 CHALLENGE_HIGH_Z_RANGE = (0.30, 0.42)
+MOVING_TARGET_X_RANGE = (0.32, 0.58)
+MOVING_TARGET_Y_RANGE = (-0.34, 0.34)
+MOVING_TARGET_X_SPEED_RANGE = (0.05, 0.14)
+MOVING_TARGET_Y_SPEED_RANGE = (0.12, 0.28)
 
 
 def _name_id(model, object_type, name):
@@ -78,6 +82,7 @@ class PunchArmEnv(gym.Env):
         episode_steps=180,
         frame_skip=2,
         randomize_target=True,
+        moving_target=False,
         seed=None,
     ):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
@@ -85,6 +90,7 @@ class PunchArmEnv(gym.Env):
         self.episode_steps = episode_steps
         self.frame_skip = frame_skip
         self.randomize_target = randomize_target
+        self.moving_target = moving_target
         self.rng = np.random.default_rng(seed)
 
         self.action_size = 3
@@ -154,6 +160,7 @@ class PunchArmEnv(gym.Env):
         self.max_windup_speed = 0.0
         self.max_contact_force = 0.0
         self.best_distance = float("inf")
+        self.target_velocity = np.zeros(3, dtype=np.float64)
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -172,6 +179,7 @@ class PunchArmEnv(gym.Env):
             target = self._sample_target() if self.randomize_target else None
         if target is not None:
             self.model.body_pos[self.target_body_id, :3] = self._clamp_target(target)
+        self._reset_target_motion()
 
         mujoco.mj_forward(self.model, self.data)
 
@@ -202,6 +210,7 @@ class PunchArmEnv(gym.Env):
         contact_hit = False
         contact_force = 0.0
         for _ in range(self.frame_skip):
+            self._move_target(self.model.opt.timestep)
             mujoco.mj_step(self.model, self.data)
             step_contact_hit, step_contact_force = self._target_contact()
             contact_hit = contact_hit or step_contact_hit
@@ -277,6 +286,7 @@ class PunchArmEnv(gym.Env):
             "max_windup_speed": windup_speed,
             "best_distance": self.best_distance,
             "target": self.target_pos.copy(),
+            "target_velocity": self.target_velocity.copy(),
             "timed_out": timed_out,
         }
 
@@ -392,3 +402,35 @@ class PunchArmEnv(gym.Env):
         if distance > MAX_REACH:
             target *= MAX_REACH / distance
         return target
+
+    def _reset_target_motion(self):
+        if not self.moving_target:
+            self.target_velocity[:] = 0.0
+            return
+
+        y_direction = float(self.rng.choice([-1.0, 1.0]))
+        self.target_velocity = np.array(
+            [
+                _sample_range(self.rng, MOVING_TARGET_X_SPEED_RANGE),
+                y_direction * _sample_range(self.rng, MOVING_TARGET_Y_SPEED_RANGE),
+                0.0,
+            ],
+            dtype=np.float64,
+        )
+
+    def _move_target(self, dt):
+        if not self.moving_target:
+            return
+
+        target = self.model.body_pos[self.target_body_id, :3].copy()
+        target += self.target_velocity * dt
+
+        for axis, bounds in ((0, MOVING_TARGET_X_RANGE), (1, MOVING_TARGET_Y_RANGE)):
+            if target[axis] < bounds[0]:
+                target[axis] = bounds[0]
+                self.target_velocity[axis] = abs(self.target_velocity[axis])
+            elif target[axis] > bounds[1]:
+                target[axis] = bounds[1]
+                self.target_velocity[axis] = -abs(self.target_velocity[axis])
+
+        self.model.body_pos[self.target_body_id, :3] = self._clamp_target(target)

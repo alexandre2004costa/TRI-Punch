@@ -30,6 +30,7 @@ def run(args):
         episode_steps=args.episode_steps,
         frame_skip=args.frame_skip,
         randomize_target=args.target is None,
+        moving_target=not args.static_target,
         seed=args.seed,
     )
     reset_options = {"target": args.target} if args.target is not None else None
@@ -39,6 +40,7 @@ def run(args):
         "Watching PPO punch policy\n"
         "  Close the viewer to stop.\n"
         "  A hit prints impact speed and contact force in the terminal.\n"
+        f"  Target movement: {'off' if args.static_target else 'on'}.\n"
         f"  Playback slowdown: {args.slowdown:.2f}x.\n"
     )
 
@@ -74,9 +76,14 @@ def run(args):
 def parse_args():
     parser = argparse.ArgumentParser(description="Replay a trained PPO punch policy.")
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
-    parser.add_argument("--episode-steps", type=int, default=50)
+    parser.add_argument("--episode-steps", type=int, default=20)
     parser.add_argument("--frame-skip", type=int, default=2)
     parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument(
+        "--static-target",
+        action="store_true",
+        help="Keep the opponent head still instead of moving it during replay.",
+    )
     parser.add_argument(
         "--slowdown",
         type=float,
