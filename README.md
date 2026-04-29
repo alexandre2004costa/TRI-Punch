@@ -1,9 +1,10 @@
 # MuJoCo Punch RL
 
-This project trains a right-arm punching policy in MuJoCo using PPO.
+This project trains a wheeled humanoid punching policy in MuJoCo using PPO.
 
 The agent learns to:
 - start from a guard pose,
+- drive with two wheel velocity controls,
 - punch toward an opponent face target,
 - adapt to wider side, low, and high target placements,
 - land through physical hand/head contact,
@@ -12,7 +13,7 @@ The agent learns to:
 
 ## Files
 
-- `humanoid_punch.xml`: MuJoCo model with the humanoid, punch arm, and opponent face target.
+- `humanoid_punch.xml`: MuJoCo model with the wheeled humanoid, punch arm, and opponent face target.
 - `punch_env.py`: Gymnasium environment, contact-force hit detection, and reward logic.
 - `train_punch_rl.py`: PPO training entry point.
 - `watch_punch_policy.py`: Replay a trained PPO policy in the viewer.
@@ -42,9 +43,9 @@ python main.py
 ```
 
 Inside the viewer:
-- use the MuJoCo control panel sliders to move the arm,
-- press `R` to reset to guard pose,
-- press `Space` to print the current arm pose.
+- use the MuJoCo control panel sliders to move the arm and wheels,
+- press `R` to reset to guard pose and stop the wheels,
+- press `Space` to print the current arm pose and wheel speeds.
 
 ### 2. Train a PPO policy
 
@@ -56,6 +57,8 @@ python train_punch_rl.py
 
 By default this resumes the latest checkpoint in `models/` and keeps training until you press `Space`.
 The training target also moves forward and sideways during each episode so the policy learns to hit a dodging head.
+The policy action now has 5 values: 3 arm joint commands plus left and right wheel velocity commands.
+Older 3-action checkpoints are incompatible; the trainer automatically starts a fresh PPO model if the latest checkpoint has the old spaces.
 
 This saves:
 - the final PPO policy in `models/punch_policy_ppo.zip`
@@ -71,6 +74,12 @@ Start a new policy instead of resuming the latest checkpoint:
 
 ```bash
 python train_punch_rl.py --new-model
+```
+
+Start a wheel policy from an old arm-only checkpoint:
+
+```bash
+python train_punch_rl.py --init-from-arm-policy models/punch_policy_ppo --output models/punch_wheel_policy_ppo
 ```
 
 Example with TensorBoard logs:
@@ -142,7 +151,9 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 - `--eval-episodes`: number of final evaluation episodes after training. Default: `10`
 - `--seed`: random seed. Default: `7`
 - `--output`: base path for the saved final model. Default: `models/punch_policy_ppo`
+- `--device`: PyTorch device for PPO: `auto`, `cpu`, or `cuda`. Default: `auto`
 - `--resume-from`: optional existing PPO model path to continue training from. Default: latest checkpoint in `models/`
+- `--init-from-arm-policy`: start a fresh 5-action wheel policy by copying compatible weights from an old 3-action arm-only policy. Default: not set
 - `--new-model`: start a fresh PPO model instead of resuming the latest checkpoint. Default: off
 - `--tensorboard-log`: optional directory for TensorBoard logs. Default: not set
 
@@ -186,10 +197,11 @@ python watch_punch_policy.py --target 0.42,0.0,0.18 --slowdown 2.0
 
 ## Notes
 
-- If you change the target geometry, reward logic, or episode structure, retraining is recommended.
+- If you change the target geometry, reward logic, action space, or episode structure, retraining is recommended.
 - Hits are detected from MuJoCo contact between `punch_hand_geom` and `opponent_head_geom`; replay prints the measured normal contact force.
 - Random target placement now mixes standard face positions with harder side, low, and high targets.
 - Episodes now end only on a hit or when the episode time limit is reached.
 - The replay script expects the model path without the `.zip` suffix when using the defaults or SB3-style save paths.
 - Saved artifacts are organized under `models/` to keep the workspace cleaner.
-- When using `--resume-from`, PPO continues from the loaded weights instead of starting from scratch.
+- When using `--resume-from`, PPO continues from the loaded weights instead of starting from scratch, but the checkpoint must match the current 5-action wheel-enabled environment.
+- Use `--init-from-arm-policy` to transfer old 3-action arm training into a new 5-action wheel policy; the first three action outputs are copied and the two wheel outputs start fresh.

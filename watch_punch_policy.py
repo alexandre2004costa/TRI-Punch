@@ -12,7 +12,7 @@ from punch_env import PunchArmEnv
 
 ROOT = Path(__file__).resolve().parent
 MODELS_DIR = ROOT / "models"
-DEFAULT_POLICY = MODELS_DIR / "punch_policy_ppo"
+DEFAULT_POLICY = MODELS_DIR / "punch_policy_ppo_new_39000870_steps.zip"
 
 
 def parse_target(text):
@@ -25,7 +25,6 @@ def parse_target(text):
 
 
 def run(args):
-    model = PPO.load(args.policy)
     env = PunchArmEnv(
         episode_steps=args.episode_steps,
         frame_skip=args.frame_skip,
@@ -33,6 +32,13 @@ def run(args):
         moving_target=not args.static_target,
         seed=args.seed,
     )
+    try:
+        model = PPO.load(args.policy, env=env)
+    except ValueError as exc:
+        raise SystemExit(
+            f"{args.policy} is not compatible with the wheel-enabled 5-action "
+            "environment. Train a new policy before replaying."
+        ) from exc
     reset_options = {"target": args.target} if args.target is not None else None
     obs, _ = env.reset(seed=args.seed, options=reset_options)
 

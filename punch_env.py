@@ -10,10 +10,12 @@ ROOT = Path(__file__).resolve().parent
 MODEL_PATH = ROOT / "humanoid_punch.xml"
 
 LOW_GUARD_POSE = np.array([0.109, -0.067, -0.7], dtype=np.float64)
+WHEEL_STOP = np.zeros(2, dtype=np.float64)
 JOINT_LOW = np.array([-1.4835, -1.4835, -1.7453], dtype=np.float64)
 JOINT_HIGH = np.array([1.0472, 1.0472, 0.8727], dtype=np.float64)
 JOINT_CENTER = 0.5 * (JOINT_LOW + JOINT_HIGH)
 JOINT_HALF_RANGE = 0.5 * (JOINT_HIGH - JOINT_LOW)
+MAX_WHEEL_SPEED = 10.0
 
 MAX_REACH = 0.76
 FACE_TARGET_RADIUS = 0.085
@@ -65,8 +67,9 @@ class PunchArmEnv(gym.Env):
     """Small MuJoCo RL environment for learning a fast arm punch.
 
     Action:
-        Three values in [-1, 1]. They change the commanded positions of:
-        shoulder yaw, shoulder pitch, and elbow bend.
+        Five values in [-1, 1]. The first three change the commanded positions
+        of shoulder yaw, shoulder pitch, and elbow bend. The final two command
+        left and right wheel velocity.
 
     Reward:
         Dense distance/progress terms, a small wind-up reward for moving away
@@ -93,8 +96,8 @@ class PunchArmEnv(gym.Env):
         self.moving_target = moving_target
         self.rng = np.random.default_rng(seed)
 
-        self.action_size = 3
-        self.observation_size = 25
+        self.action_size = 5
+        self.observation_size = 29
         self.action_dt = self.model.opt.timestep * self.frame_skip
         self.max_command_speed = np.array([3.0, 5.0, 6.0], dtype=np.float64)
         self.action_space = spaces.Box(
@@ -110,7 +113,7 @@ class PunchArmEnv(gym.Env):
             dtype=np.float32,
         )
 
-        self.actuator_ids = np.array(
+        self.arm_actuator_ids = np.array(
             [
                 _name_id(
                     self.model,
@@ -122,7 +125,14 @@ class PunchArmEnv(gym.Env):
             ],
             dtype=np.int32,
         )
-        self.joint_ids = np.array(
+        self.wheel_actuator_ids = np.array(
+            [
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "wheel_left_vel"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "wheel_right_vel"),
+            ],
+            dtype=np.int32,
+        )
+        self.arm_joint_ids = np.array(
             [
                 _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "shoulder_yaw"),
                 _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "joint1"),
@@ -130,12 +140,23 @@ class PunchArmEnv(gym.Env):
             ],
             dtype=np.int32,
         )
+        self.wheel_joint_ids = np.array(
+            [
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "wheel_left_joint"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "wheel_right_joint"),
+            ],
+            dtype=np.int32,
+        )
         self.qpos_adr = np.array(
-            [self.model.jnt_qposadr[joint_id] for joint_id in self.joint_ids],
+            [self.model.jnt_qposadr[joint_id] for joint_id in self.arm_joint_ids],
             dtype=np.int32,
         )
         self.qvel_adr = np.array(
-            [self.model.jnt_dofadr[joint_id] for joint_id in self.joint_ids],
+            [self.model.jnt_dofadr[joint_id] for joint_id in self.arm_joint_ids],
+            dtype=np.int32,
+        )
+        self.wheel_qvel_adr = np.array(
+            [self.model.jnt_dofadr[joint_id] for joint_id in self.wheel_joint_ids],
             dtype=np.int32,
         )
         self.end_effector_site_id = _name_id(
@@ -155,6 +176,7 @@ class PunchArmEnv(gym.Env):
         }
 
         self.commanded = LOW_GUARD_POSE.copy()
+        self.wheel_command = WHEEL_STOP.copy()
         self.previous_end_effector_pos = np.zeros(3, dtype=np.float64)
         self.steps = 0
         self.max_windup_speed = 0.0
@@ -171,9 +193,11 @@ class PunchArmEnv(gym.Env):
 
         mujoco.mj_resetData(self.model, self.data)
         self.commanded = LOW_GUARD_POSE.copy()
+        self.wheel_command = WHEEL_STOP.copy()
         self.data.qpos[self.qpos_adr] = LOW_GUARD_POSE
         self.data.qvel[:] = 0.0
-        self.data.ctrl[self.actuator_ids] = self.commanded
+        self.data.ctrl[self.arm_actuator_ids] = self.commanded
+        self.data.ctrl[self.wheel_actuator_ids] = self.wheel_command
 
         if target is None:
             target = self._sample_target() if self.randomize_target else None
@@ -197,15 +221,24 @@ class PunchArmEnv(gym.Env):
         )
 
     def step(self, action):
-        action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
+        action = np.asarray(action, dtype=np.float64).reshape(-1)
+        if action.shape != (self.action_size,):
+            raise ValueError(
+                f"Expected action shape ({self.action_size},), got {action.shape}"
+            )
+        action = np.clip(action, -1.0, 1.0)
+        arm_action = action[:3]
+        wheel_action = action[3:]
         start_pos = self.end_effector_pos.copy()
         target_pos = self.target_pos.copy()
         direction_to_target = _unit(target_pos - start_pos)
         previous_distance = self.distance_to_face(start_pos)
 
-        self.commanded += action * self.max_command_speed * self.action_dt
+        self.commanded += arm_action * self.max_command_speed * self.action_dt
         self.commanded = np.clip(self.commanded, JOINT_LOW, JOINT_HIGH)
-        self.data.ctrl[self.actuator_ids] = self.commanded
+        self.wheel_command = wheel_action * MAX_WHEEL_SPEED
+        self.data.ctrl[self.arm_actuator_ids] = self.commanded
+        self.data.ctrl[self.wheel_actuator_ids] = self.wheel_command
 
         contact_hit = False
         contact_force = 0.0
@@ -234,7 +267,8 @@ class PunchArmEnv(gym.Env):
         reward -= 1.4 * distance
         reward += 0.15 * punch_speed
         reward += 0.08 * self.max_windup_speed
-        reward -= 0.015 * float(np.dot(action, action))
+        reward -= 0.015 * float(np.dot(arm_action, arm_action))
+        reward -= 0.004 * float(np.dot(wheel_action, wheel_action))
         arm_qvel = self.data.qvel[self.qvel_adr]
         reward -= 0.001 * float(np.dot(arm_qvel, arm_qvel))
 
@@ -287,6 +321,8 @@ class PunchArmEnv(gym.Env):
             "best_distance": self.best_distance,
             "target": self.target_pos.copy(),
             "target_velocity": self.target_velocity.copy(),
+            "wheel_command": self.wheel_command.copy(),
+            "wheel_velocity": self.data.qvel[self.wheel_qvel_adr].copy(),
             "timed_out": timed_out,
         }
 
@@ -341,12 +377,16 @@ class PunchArmEnv(gym.Env):
         ) / max(self.action_dt, 1e-8)
         qpos_norm = (self.data.qpos[self.qpos_adr] - JOINT_CENTER) / JOINT_HALF_RANGE
         command_norm = (self.commanded - JOINT_CENTER) / JOINT_HALF_RANGE
+        wheel_velocity_norm = self.data.qvel[self.wheel_qvel_adr] / MAX_WHEEL_SPEED
+        wheel_command_norm = self.wheel_command / MAX_WHEEL_SPEED
 
         return np.concatenate(
             [
                 qpos_norm,
                 0.15 * self.data.qvel[self.qvel_adr],
                 command_norm,
+                wheel_velocity_norm,
+                wheel_command_norm,
                 self.target_pos / MAX_REACH,
                 self.end_effector_pos / MAX_REACH,
                 rel_target,

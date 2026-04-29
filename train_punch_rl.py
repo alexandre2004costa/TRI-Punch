@@ -11,15 +11,20 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.monitor import Monitor
+import torch
 
 from punch_env import PunchArmEnv
 
 
 ROOT = Path(__file__).resolve().parent
 MODELS_DIR = ROOT / "models"
-DEFAULT_OUTPUT = MODELS_DIR / "punch_policy_ppo"
+DEFAULT_OUTPUT = MODELS_DIR / "punch_policy_ppo_new"
 CHECKPOINT_RE = re.compile(r"_(\d+)_steps\.zip$")
 UNLIMITED_TRAIN_CHUNK = 10_000
+OLD_ARM_OBS_SIZE = 25
+OLD_ARM_ACTION_SIZE = 3
+WHEEL_OBS_INSERT_AT = 9
+WHEEL_OBS_SIZE = 4
 
 
 class StopOnSpaceCallback(BaseCallback):
@@ -113,15 +118,84 @@ def create_model(args, env):
         vf_coef=args.vf_coef,
         max_grad_norm=args.max_grad_norm,
         policy_kwargs=policy_kwargs,
+        device=args.device,
         verbose=1,
         seed=args.seed,
         tensorboard_log=str(args.tensorboard_log) if args.tensorboard_log else None,
     )
 
 
+def _copy_obs_expanded_layer(new_tensor, old_tensor):
+    if old_tensor.shape[1] != OLD_ARM_OBS_SIZE:
+        raise ValueError(f"expected old observation width {OLD_ARM_OBS_SIZE}, got {old_tensor.shape[1]}")
+    if new_tensor.shape[1] != OLD_ARM_OBS_SIZE + WHEEL_OBS_SIZE:
+        raise ValueError(f"expected new observation width {OLD_ARM_OBS_SIZE + WHEEL_OBS_SIZE}, got {new_tensor.shape[1]}")
+    if new_tensor.shape[0] != old_tensor.shape[0]:
+        raise ValueError(
+            f"hidden size mismatch: old layer has {old_tensor.shape[0]} rows, "
+            f"new layer has {new_tensor.shape[0]}"
+        )
+
+    new_tensor[:, :WHEEL_OBS_INSERT_AT] = old_tensor[:, :WHEEL_OBS_INSERT_AT]
+    new_tensor[:, WHEEL_OBS_INSERT_AT + WHEEL_OBS_SIZE :] = old_tensor[:, WHEEL_OBS_INSERT_AT:]
+
+
+def initialize_from_arm_policy(model, arm_policy_path):
+    old_model = PPO.load(arm_policy_path, device=model.device)
+    if old_model.action_space.shape != (OLD_ARM_ACTION_SIZE,):
+        raise ValueError(
+            f"{arm_policy_path} has action space {old_model.action_space.shape}, "
+            f"expected ({OLD_ARM_ACTION_SIZE},)"
+        )
+    if old_model.observation_space.shape != (OLD_ARM_OBS_SIZE,):
+        raise ValueError(
+            f"{arm_policy_path} has observation space {old_model.observation_space.shape}, "
+            f"expected ({OLD_ARM_OBS_SIZE},)"
+        )
+
+    old_state = old_model.policy.state_dict()
+    new_state = model.policy.state_dict()
+    transferred = []
+
+    with torch.no_grad():
+        for name, old_tensor in old_state.items():
+            if name not in new_state:
+                continue
+
+            new_tensor = new_state[name]
+            if new_tensor.shape == old_tensor.shape:
+                new_tensor.copy_(old_tensor)
+                transferred.append(name)
+            elif name in (
+                "mlp_extractor.policy_net.0.weight",
+                "mlp_extractor.value_net.0.weight",
+            ):
+                _copy_obs_expanded_layer(new_tensor, old_tensor)
+                transferred.append(name)
+            elif name == "action_net.weight":
+                new_tensor[:OLD_ARM_ACTION_SIZE, :].copy_(old_tensor)
+                transferred.append(name)
+            elif name == "action_net.bias":
+                new_tensor[:OLD_ARM_ACTION_SIZE].copy_(old_tensor)
+                transferred.append(name)
+            elif name == "log_std":
+                new_tensor[:OLD_ARM_ACTION_SIZE].copy_(old_tensor)
+                transferred.append(name)
+
+    model.policy.load_state_dict(new_state)
+    return transferred
+
+
 def load_model(path, args, env):
-    model = PPO.load(path, env=env)
-    model.set_env(env)
+    try:
+        model = PPO.load(path, env=env, device=args.device)
+        model.set_env(env)
+    except ValueError as exc:
+        raise ValueError(
+            f"{path} is not compatible with the current environment spaces. "
+            "The wheel-enabled model now uses 5 actions, so older 3-action "
+            "checkpoints need a fresh PPO model."
+        ) from exc
     model.verbose = 1
     if args.tensorboard_log is not None:
         model.tensorboard_log = str(args.tensorboard_log)
@@ -157,6 +231,9 @@ def learn(model, args, callback, reset_num_timesteps):
 
 
 def train(args):
+    if args.resume_from is not None and args.init_from_arm_policy is not None:
+        raise SystemExit("--resume-from and --init-from-arm-policy cannot be used together.")
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.tensorboard_log is not None:
         args.tensorboard_log.mkdir(parents=True, exist_ok=True)
@@ -164,16 +241,36 @@ def train(args):
     env = build_env(args)
     eval_env = build_env(args)
 
-    if args.resume_from is not None:
-        model = load_model(args.resume_from, args, env)
+    if args.init_from_arm_policy is not None:
+        model = create_model(args, env)
+        try:
+            transferred = initialize_from_arm_policy(model, args.init_from_arm_policy)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(
+            f"Created a new wheel-enabled PPO model initialized from {args.init_from_arm_policy}"
+        )
+        print(f"Transferred {len(transferred)} policy tensors from the arm-only model.")
+        reset_num_timesteps = True
+    elif args.resume_from is not None:
+        try:
+            model = load_model(args.resume_from, args, env)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
         print(f"Resuming training from {args.resume_from}")
         reset_num_timesteps = False
     elif not args.new_model:
         latest_model = latest_checkpoint(args.output)
         if latest_model is not None:
-            model = load_model(latest_model, args, env)
-            print(f"Resuming training from latest checkpoint {latest_model}")
-            reset_num_timesteps = False
+            try:
+                model = load_model(latest_model, args, env)
+                print(f"Resuming training from latest checkpoint {latest_model}")
+                reset_num_timesteps = False
+            except ValueError as exc:
+                print(f"Could not resume from {latest_model}: {exc}")
+                print("Creating a new PPO model for the wheel-enabled action space.")
+                model = create_model(args, env)
+                reset_num_timesteps = True
         else:
             model = create_model(args, env)
             print("No checkpoint found; creating a new PPO model")
@@ -243,10 +340,25 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument(
+        "--device",
+        choices=("auto", "cpu", "cuda"),
+        default="auto",
+        help="PyTorch device for PPO. Default: auto",
+    )
+    parser.add_argument(
         "--resume-from",
         type=Path,
         default=None,
         help="Optional existing PPO model path to continue training from. Overrides automatic latest-checkpoint resume.",
+    )
+    parser.add_argument(
+        "--init-from-arm-policy",
+        type=Path,
+        default=None,
+        help=(
+            "Start a new 5-action wheel policy initialized from an old 3-action "
+            "arm-only PPO policy. This is transfer learning, not a normal resume."
+        ),
     )
     parser.add_argument(
         "--new-model",
