@@ -13,12 +13,12 @@ from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.monitor import Monitor
 import torch
 
-from punch_env import PunchArmEnv
+from punch_env import PunchArmEnv, target_category_names
 
 
 ROOT = Path(__file__).resolve().parent
 MODELS_DIR = ROOT / "models"
-DEFAULT_OUTPUT = MODELS_DIR / "punch_policy_ppo_new"
+DEFAULT_OUTPUT = MODELS_DIR / "different_targets"
 CHECKPOINT_RE = re.compile(r"_(\d+)_steps\.zip$")
 UNLIMITED_TRAIN_CHUNK = 10_000
 OLD_ARM_OBS_SIZE = 25
@@ -68,12 +68,46 @@ class StopOnSpaceCallback(BaseCallback):
         self._old_terminal_settings = None
 
 
+class StopAfterTriesCallback(BaseCallback):
+    """Stop training after a fixed number of completed episodes."""
+
+    def __init__(self, total_tries):
+        super().__init__()
+        self.total_tries = total_tries
+        self.completed_tries = 0
+        self.stop_requested = False
+
+    def _on_training_start(self) -> None:
+        print(f"Training for {self.total_tries} completed tries.")
+
+    def _on_step(self) -> bool:
+        infos = self.locals.get("infos", [])
+        for info in infos:
+            if "episode" in info:
+                self.completed_tries += 1
+                category = info.get("target_category", "unknown")
+                print(
+                    f"Try {self.completed_tries}/{self.total_tries} complete "
+                    f"(category={category}, reward={info['episode']['r']:.2f}, "
+                    f"length={info['episode']['l']})."
+                )
+                if self.completed_tries >= self.total_tries:
+                    self.stop_requested = True
+                    print("Requested try count reached; stopping training.")
+                    return False
+        return True
+
+
 def build_env(args):
     env = PunchArmEnv(
         episode_steps=args.episode_steps,
         frame_skip=args.frame_skip,
         randomize_target=True,
         moving_target=not args.static_target,
+        target_mode=args.target_mode,
+        tries_per_category=args.tries_per_category,
+        shuffle_target_categories=args.shuffle_target_categories,
+        target_categories=args.target_categories,
         seed=args.seed,
     )
     return Monitor(env)
@@ -100,6 +134,28 @@ def latest_checkpoint(output):
         return output
 
     return None
+
+
+def parse_category_list(text):
+    if text is None:
+        return None
+    categories = [part.strip() for part in text.split(",") if part.strip()]
+    if not categories:
+        raise argparse.ArgumentTypeError("Provide at least one target category.")
+    valid_categories = set(target_category_names())
+    unknown = [category for category in categories if category not in valid_categories]
+    if unknown:
+        valid = ", ".join(target_category_names())
+        raise argparse.ArgumentTypeError(
+            f"Unknown target categories: {', '.join(unknown)}. Valid categories: {valid}"
+        )
+    return categories
+
+
+def selected_category_count(args):
+    if args.target_categories is not None:
+        return len(args.target_categories)
+    return len(target_category_names())
 
 
 def create_model(args, env):
@@ -203,36 +259,62 @@ def load_model(path, args, env):
 
 
 def learn(model, args, callback, reset_num_timesteps):
+    callbacks = [callback]
+    try_callback = None
+    if args.total_tries is not None:
+        try_callback = StopAfterTriesCallback(args.total_tries)
+        callbacks.append(try_callback)
+
     if args.total_timesteps is not None:
         model.learn(
             total_timesteps=args.total_timesteps,
             progress_bar=True,
-            callback=callback,
+            callback=CallbackList(callbacks),
             reset_num_timesteps=reset_num_timesteps,
         )
         return
 
-    stop_callback = StopOnSpaceCallback()
-    callbacks = CallbackList([callback, stop_callback])
+    stop_callback = None
+    if try_callback is None:
+        stop_callback = StopOnSpaceCallback()
+        callbacks.append(stop_callback)
+    callback_list = CallbackList(callbacks)
     try:
         first_chunk = True
-        while not stop_callback.stop_requested:
+        while True:
             model.learn(
                 total_timesteps=UNLIMITED_TRAIN_CHUNK,
                 progress_bar=False,
-                callback=callbacks,
+                callback=callback_list,
                 reset_num_timesteps=reset_num_timesteps and first_chunk,
             )
             first_chunk = False
+            if stop_callback is not None and stop_callback.stop_requested:
+                break
+            if try_callback is not None and try_callback.stop_requested:
+                break
     except KeyboardInterrupt:
         print("\nInterrupted; saving the model...")
     finally:
-        stop_callback.restore_terminal()
+        if stop_callback is not None:
+            stop_callback.restore_terminal()
 
 
 def train(args):
     if args.resume_from is not None and args.init_from_arm_policy is not None:
         raise SystemExit("--resume-from and --init-from-arm-policy cannot be used together.")
+    if args.tries_per_category < 1:
+        raise SystemExit("--tries-per-category must be at least 1.")
+    if args.total_tries is not None and args.total_tries < 1:
+        raise SystemExit("--total-tries must be at least 1.")
+    if args.target_mode != "categories" and args.target_categories is not None:
+        raise SystemExit("--target-categories only works with --target-mode categories.")
+    if args.target_mode == "categories" and args.total_timesteps is None and args.total_tries is None:
+        args.total_tries = selected_category_count(args) * args.tries_per_category
+        print(
+            f"Using one balanced target pass: {args.tries_per_category} tries x "
+            f"{selected_category_count(args)} categories = {args.total_tries} tries."
+        )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.tensorboard_log is not None:
@@ -309,21 +391,58 @@ def train(args):
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Train a MuJoCo arm punch policy with PPO."
+        description="Train a MuJoCo wheeled punch policy with PPO."
     )
     parser.add_argument(
         "--total-timesteps",
         type=int,
         default=None,
-        help="Optional total PPO environment steps to train for. If omitted, train until Space is pressed.",
+        help=(
+            "Optional total PPO environment steps to train for. If omitted, "
+            "category mode trains one balanced try pass; legacy mode trains until Space is pressed."
+        ),
     )
-    parser.add_argument("--episode-steps", type=int, default=20)
+    parser.add_argument("--episode-steps", type=int, default=25)
     parser.add_argument("--frame-skip", type=int, default=2)
     parser.add_argument(
         "--static-target",
         action="store_true",
         help="Keep the opponent head still instead of moving it during training.",
     )
+    parser.add_argument(
+        "--target-mode",
+        choices=("categories", "legacy"),
+        default="categories",
+        help="Target sampling mode. categories balances tries across difficulty buckets. Default: categories",
+    )
+    parser.add_argument(
+        "--tries-per-category",
+        type=int,
+        default=3,
+        help="Number of tries per target category in category mode. Default: 3",
+    )
+    parser.add_argument(
+        "--target-categories",
+        type=parse_category_list,
+        default=None,
+        help=(
+            "Comma-separated target categories to train on. "
+            "Examples: low is invalid; use names like close_low_right,far_top_left."
+        ),
+    )
+    parser.add_argument(
+        "--total-tries",
+        type=int,
+        default=None,
+        help="Stop training after this many completed tries/episodes. Default: one balanced category pass in category mode.",
+    )
+    parser.add_argument(
+        "--no-shuffle-target-categories",
+        dest="shuffle_target_categories",
+        action="store_false",
+        help="Keep category tries in deterministic order instead of shuffling each pass.",
+    )
+    parser.set_defaults(shuffle_target_categories=True)
     parser.add_argument("--hidden-size", type=int, default=64)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--n-steps", type=int, default=1024)

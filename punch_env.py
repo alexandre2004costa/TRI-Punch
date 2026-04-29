@@ -34,6 +34,37 @@ MOVING_TARGET_X_RANGE = (0.32, 0.58)
 MOVING_TARGET_Y_RANGE = (-0.34, 0.34)
 MOVING_TARGET_X_SPEED_RANGE = (0.05, 0.14)
 MOVING_TARGET_Y_SPEED_RANGE = (0.12, 0.28)
+MAX_TARGET_DISTANCE = 1.05
+
+TARGET_DEPTH_BANDS = {
+    "close": (0.34, 0.44),
+    "middle": (0.50, 0.64),
+    "far": (0.72, 0.92),
+}
+TARGET_HEIGHT_BANDS = {
+    "low": (0.06, 0.14),
+    "middle": (0.16, 0.28),
+    "top": (0.32, 0.44),
+}
+TARGET_SIDE_BANDS = {
+    "right": (-0.30, -0.18),
+    "middle": (-0.10, 0.10),
+    "left": (0.18, 0.30),
+}
+TARGET_CATEGORIES = tuple(
+    {
+        "name": f"{depth}_{height}_{side}",
+        "x": x_range,
+        "y": y_range,
+        "z": z_range,
+    }
+    for depth, x_range in TARGET_DEPTH_BANDS.items()
+    for height, z_range in TARGET_HEIGHT_BANDS.items()
+    for side, y_range in TARGET_SIDE_BANDS.items()
+)
+TARGET_CATEGORIES_BY_NAME = {
+    category["name"]: category for category in TARGET_CATEGORIES
+}
 
 
 def _name_id(model, object_type, name):
@@ -63,6 +94,10 @@ def _sample_range(rng, bounds):
     return float(rng.uniform(bounds[0], bounds[1]))
 
 
+def target_category_names():
+    return [category["name"] for category in TARGET_CATEGORIES]
+
+
 class PunchArmEnv(gym.Env):
     """Small MuJoCo RL environment for learning a fast arm punch.
 
@@ -86,6 +121,10 @@ class PunchArmEnv(gym.Env):
         frame_skip=2,
         randomize_target=True,
         moving_target=False,
+        target_mode="legacy",
+        tries_per_category=3,
+        shuffle_target_categories=True,
+        target_categories=None,
         seed=None,
     ):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
@@ -94,6 +133,12 @@ class PunchArmEnv(gym.Env):
         self.frame_skip = frame_skip
         self.randomize_target = randomize_target
         self.moving_target = moving_target
+        self.target_mode = target_mode
+        self.tries_per_category = max(1, int(tries_per_category))
+        self.shuffle_target_categories = shuffle_target_categories
+        self.target_categories = self._resolve_target_categories(target_categories)
+        self.target_sequence = []
+        self.target_sequence_index = 0
         self.rng = np.random.default_rng(seed)
 
         self.action_size = 5
@@ -183,13 +228,19 @@ class PunchArmEnv(gym.Env):
         self.max_contact_force = 0.0
         self.best_distance = float("inf")
         self.target_velocity = np.zeros(3, dtype=np.float64)
+        self.current_target_category = "manual"
+        self.current_target_category_def = None
+        self._rebuild_target_sequence()
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
         if seed is not None:
             self.rng = np.random.default_rng(seed)
+            self._rebuild_target_sequence()
         options = options or {}
         target = options.get("target")
+        self.current_target_category = "manual" if target is not None else "fixed"
+        self.current_target_category_def = None
 
         mujoco.mj_resetData(self.model, self.data)
         self.commanded = LOW_GUARD_POSE.copy()
@@ -320,6 +371,7 @@ class PunchArmEnv(gym.Env):
             "max_windup_speed": windup_speed,
             "best_distance": self.best_distance,
             "target": self.target_pos.copy(),
+            "target_category": self.current_target_category,
             "target_velocity": self.target_velocity.copy(),
             "wheel_command": self.wheel_command.copy(),
             "wheel_velocity": self.data.qvel[self.wheel_qvel_adr].copy(),
@@ -403,7 +455,58 @@ class PunchArmEnv(gym.Env):
             ]
         ).astype(np.float32)
 
+    def _resolve_target_categories(self, category_names):
+        if category_names is None:
+            return list(TARGET_CATEGORIES)
+
+        categories = []
+        for name in category_names:
+            if name not in TARGET_CATEGORIES_BY_NAME:
+                valid = ", ".join(target_category_names())
+                raise ValueError(f"Unknown target category '{name}'. Valid categories: {valid}")
+            categories.append(TARGET_CATEGORIES_BY_NAME[name])
+        return categories
+
+    def _rebuild_target_sequence(self):
+        self.target_sequence = []
+        for category in self.target_categories:
+            self.target_sequence.extend([category] * self.tries_per_category)
+
+        if self.shuffle_target_categories and self.target_sequence:
+            self.rng.shuffle(self.target_sequence)
+        self.target_sequence_index = 0
+
+    def _next_target_category(self):
+        if not self.target_sequence:
+            self._rebuild_target_sequence()
+        if self.target_sequence_index >= len(self.target_sequence):
+            self._rebuild_target_sequence()
+
+        category = self.target_sequence[self.target_sequence_index]
+        self.target_sequence_index += 1
+        return category
+
+    def _sample_category_target(self):
+        category = self._next_target_category()
+        self.current_target_category = category["name"]
+        self.current_target_category_def = category
+        return np.array(
+            [
+                _sample_range(self.rng, category["x"]),
+                _sample_range(self.rng, category["y"]),
+                _sample_range(self.rng, category["z"]),
+            ],
+            dtype=np.float64,
+        )
+
     def _sample_target(self):
+        if self.target_mode == "categories":
+            return self._sample_category_target()
+        if self.target_mode != "legacy":
+            raise ValueError(f"Unknown target_mode '{self.target_mode}'")
+
+        self.current_target_category = "legacy_standard"
+        self.current_target_category_def = None
         if self.rng.random() >= CHALLENGE_TARGET_PROBABILITY:
             return np.array(
                 [
@@ -425,13 +528,16 @@ class PunchArmEnv(gym.Env):
         challenge_type = int(self.rng.integers(3))
 
         if challenge_type == 0:
+            self.current_target_category = "legacy_side"
             side_range = CHALLENGE_SIDE_Y_RANGES[
                 int(self.rng.integers(len(CHALLENGE_SIDE_Y_RANGES)))
             ]
             target[1] = _sample_range(self.rng, side_range)
         elif challenge_type == 1:
+            self.current_target_category = "legacy_low"
             target[2] = _sample_range(self.rng, CHALLENGE_LOW_Z_RANGE)
         else:
+            self.current_target_category = "legacy_top"
             target[2] = _sample_range(self.rng, CHALLENGE_HIGH_Z_RANGE)
 
         return target
@@ -439,8 +545,8 @@ class PunchArmEnv(gym.Env):
     def _clamp_target(self, target):
         target = np.asarray(target, dtype=np.float64).copy()
         distance = _norm(target)
-        if distance > MAX_REACH:
-            target *= MAX_REACH / distance
+        if distance > MAX_TARGET_DISTANCE:
+            target *= MAX_TARGET_DISTANCE / distance
         return target
 
     def _reset_target_motion(self):
@@ -465,7 +571,15 @@ class PunchArmEnv(gym.Env):
         target = self.model.body_pos[self.target_body_id, :3].copy()
         target += self.target_velocity * dt
 
-        for axis, bounds in ((0, MOVING_TARGET_X_RANGE), (1, MOVING_TARGET_Y_RANGE)):
+        if self.current_target_category_def is None:
+            motion_bounds = ((0, MOVING_TARGET_X_RANGE), (1, MOVING_TARGET_Y_RANGE))
+        else:
+            motion_bounds = (
+                (0, self.current_target_category_def["x"]),
+                (1, self.current_target_category_def["y"]),
+            )
+
+        for axis, bounds in motion_bounds:
             if target[axis] < bounds[0]:
                 target[axis] = bounds[0]
                 self.target_velocity[axis] = abs(self.target_velocity[axis])

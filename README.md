@@ -61,13 +61,25 @@ The policy action now has 5 values: 3 arm joint commands plus left and right whe
 Older 3-action checkpoints are incompatible; the trainer automatically starts a fresh PPO model if the latest checkpoint has the old spaces.
 
 This saves:
-- the final PPO policy in `models/punch_policy_ppo.zip`
+- the final PPO policy in `models/punch_policy_ppo_new.zip`
 - periodic checkpoints in `models/`
 
 Example with custom training length:
 
 ```bash
 python train_punch_rl.py --total-timesteps 500000
+```
+
+Train one balanced pass with 3 tries for every target category:
+
+```bash
+python train_punch_rl.py --tries-per-category 3
+```
+
+Train only selected categories:
+
+```bash
+python train_punch_rl.py --target-categories close_low_right,far_top_left,far_middle_middle --tries-per-category 3
 ```
 
 Start a new policy instead of resuming the latest checkpoint:
@@ -114,6 +126,12 @@ Replay against a fixed face target:
 python watch_punch_policy.py --target 0.42,0.0,0.18
 ```
 
+Replay selected target categories:
+
+```bash
+python watch_punch_policy.py --target-categories close_low_right,far_top_left --tries-per-category 2
+```
+
 Replay a specific checkpoint:
 
 ```bash
@@ -126,10 +144,15 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 
 ### Episode and task structure
 
-- `--total-timesteps`: optional total PPO environment steps to train for. Default: train until `Space` is pressed
+- `--total-timesteps`: optional total PPO environment steps to train for. Default: one balanced try pass in category mode, or train until `Space` in legacy mode
 - `--episode-steps`: hard maximum episode length. Default: `20`
 - `--frame-skip`: MuJoCo steps per control step. Default: `2`
 - `--static-target`: keep the opponent head still instead of moving it during training. Default: off
+- `--target-mode`: target sampling mode, `categories` or `legacy`. Default: `categories`
+- `--tries-per-category`: number of tries per category in category mode. Default: `3`
+- `--target-categories`: optional comma-separated subset of categories, such as `close_low_right,far_top_left`
+- `--total-tries`: stop after a fixed number of completed tries/episodes. Default: one balanced category pass in category mode
+- `--no-shuffle-target-categories`: keep category tries in deterministic order instead of shuffling each pass
 
 ### Network and PPO hyperparameters
 
@@ -150,7 +173,7 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 - `--checkpoint-freq`: save a checkpoint every N training steps. Default: `20000`
 - `--eval-episodes`: number of final evaluation episodes after training. Default: `10`
 - `--seed`: random seed. Default: `7`
-- `--output`: base path for the saved final model. Default: `models/punch_policy_ppo`
+- `--output`: base path for the saved final model. Default: `models/punch_policy_ppo_new`
 - `--device`: PyTorch device for PPO: `auto`, `cpu`, or `cuda`. Default: `auto`
 - `--resume-from`: optional existing PPO model path to continue training from. Default: latest checkpoint in `models/`
 - `--init-from-arm-policy`: start a fresh 5-action wheel policy by copying compatible weights from an old 3-action arm-only policy. Default: not set
@@ -168,6 +191,10 @@ Use `python watch_punch_policy.py --help` to see the full CLI.
 - `--static-target`: keep the opponent head still instead of moving it during replay. Default: off
 - `--slowdown`: viewer slowdown factor. `2.0` means half speed. Default: `1.0`
 - `--target`: optional fixed opponent face target as `x,y,z`. Default: random target
+- `--target-mode`: target sampling mode, `categories` or `legacy`. Default: `categories`
+- `--tries-per-category`: number of replay episodes per category before cycling. Default: `1`
+- `--target-categories`: optional comma-separated subset of categories, such as `close_low_right,far_top_left`
+- `--no-shuffle-target-categories`: keep category replay order deterministic
 
 ## Typical Workflow
 
@@ -199,7 +226,7 @@ python watch_punch_policy.py --target 0.42,0.0,0.18 --slowdown 2.0
 
 - If you change the target geometry, reward logic, action space, or episode structure, retraining is recommended.
 - Hits are detected from MuJoCo contact between `punch_hand_geom` and `opponent_head_geom`; replay prints the measured normal contact force.
-- Random target placement now mixes standard face positions with harder side, low, and high targets.
+- Category target placement combines distance, height, and side buckets such as `close_low_right`, `middle_top_left`, and `far_middle_middle`.
 - Episodes now end only on a hit or when the episode time limit is reached.
 - The replay script expects the model path without the `.zip` suffix when using the defaults or SB3-style save paths.
 - Saved artifacts are organized under `models/` to keep the workspace cleaner.
