@@ -8,67 +8,41 @@
     <global offwidth="2560" offheight="1440" elevation="-20" azimuth="120"/>
   </visual>
 
-  <statistic center="0 0 -0.2"/>
-
   <asset>
     <texture type="skybox" builtin="gradient" rgb1=".3 .5 .7" rgb2="0 0 0" width="32" height="512"/>
     <texture name="body" type="cube" builtin="flat" mark="cross" width="128" height="128" rgb1="0.8 0.6 0.4" rgb2="0.8 0.6 0.4" markrgb="1 1 1"/>
     <material name="body" texture="body" texuniform="true" rgba="0.8 0.6 .4 1"/>
     <texture name="grid" type="2d" builtin="checker" width="512" height="512" rgb1=".1 .2 .3" rgb2=".2 .3 .4"/>
     <material name="grid" texture="grid" texrepeat="1 1" texuniform="true" reflectance=".2"/>
+    <material name="wheel_mat" rgba="0.1 0.1 0.1 1"/>
   </asset>
 
   <default>
-    <geom type="capsule" condim="1" friction=".7" solimp=".9 .99 .003" solref=".015 1" material="body" group="1" contype="0" conaffinity="0"/>
+    <geom type="capsule" condim="1" friction=".7" solimp=".9 .99 .003" solref=".015 1" material="body" group="1" contype="1" conaffinity="1"/>
     <joint type="hinge" damping=".2" stiffness="1" armature=".01" limited="true" solimplimit="0 .99 .01"/>
-    <default class="thigh">
-      <geom size=".06"/>
-    </default>
-    <default class="shin">
-      <geom fromto="0 0 0 0 0 -.3" size=".049"/>
-    </default>
-    <default class="foot">
-      <geom size=".027"/>
-    </default>
-    <default class="foot1">
-      <geom fromto="-.07 -.01 0 .14 -.03 0" size=".027"/>
-    </default>
-    <default class="foot2">
-      <geom fromto="-.07 .01 0 .14 .03 0" size=".027"/>
-    </default>
-    <default class="arm_upper">
-      <geom size=".04"/>
-    </default>
-    <default class="arm_lower">
-      <geom size=".031"/>
-    </default>
-    <default class="hand">
-      <geom type="sphere" size=".04"/>
-    </default>
-    <default class="joint_big">
-      <joint damping="5" stiffness="10"/>
-    </default>
-    <default class="joint_big_stiff">
-      <joint damping="5" stiffness="20"/>
+    <default class="arm_upper"><geom size=".04"/></default>
+    <default class="arm_lower"><geom size=".031"/></default>
+    <default class="hand"><geom type="sphere" size=".04"/></default>
+    <default class="wheel">
+      <geom type="cylinder" size=".15 .04" material="body" rgba="0.1 0.1 0.1 1" contype="1" conaffinity="1" friction="1 0.005 0.0001"/>
+      <joint type="hinge" axis="0 1 0" limited="false" damping="0.5" armature="0.01"/>
     </default>
   </default>
 
   <worldbody>
-    <geom name="floor" pos="0 0 -1.62" size="0 0 .05" type="plane" material="grid" condim="3"/>
+    <geom name="floor" pos="0 0 -1.225" size="0 0 .05" type="plane" material="grid" condim="3"/>
     <light name="spotlight" mode="targetbodycom" target="torso" diffuse=".8 .8 .8" specular="0.3 0.3 0.3" pos="0 -6 4" cutoff="30"/>
     <light name="top" pos="0 0 2"/>
 
-    <body name="torso" pos="0 0.17 -0.06">
+    <body name="torso" pos="0 0 0">
+      <freejoint name="root"/> 
       <camera name="overview" pos="0 -1.4 0.75" xyaxes="1 0 0 0 0.55 0.84"/>
-      <camera name="back" pos="-3 0 1" xyaxes="0 -1 0 1 0 2"/>
-      <camera name="side" pos="0 -3 1" xyaxes="1 0 0 0 1 2"/>
-
+      
       <geom name="torso_geom" fromto="0 -.07 0 0 .07 0" size=".07"/>
       <geom name="waist_upper" fromto="-.01 -.06 -.12 -.01 .06 -.12" size=".06"/>
 
       <body name="head" pos="0 0 .19">
-        <geom name="head_geom" type="sphere" size=".09" contype="0" conaffinity="0"/>
-        <camera name="egocentric" pos=".09 0 0" xyaxes="0 -1 0 .1 0 1" fovy="80"/>
+        <geom name="head_geom" type="sphere" size=".09"/>
       </body>
 
       <body name="waist_lower" pos="-.01 0 -.26">
@@ -77,45 +51,33 @@
         <joint name="abdomen_y" pos="0 0 .065" axis="0 1 0" range="-1.3090 0.5236" damping="5" stiffness="10"/>
 
         <body name="pelvis" pos="0 0 -.165">
-          <joint name="abdomen_x" pos="0 0 .1" axis="1 0 0" range="-0.6109 0.6109" damping="5" stiffness="10"/>
+          <joint name="abdomen_x" pos="0 0 .1" axis="1 0 0" range="-0.6109 0.6109" damping="10" stiffness="20"/>
           <geom name="butt" fromto="-.02 -.07 0 -.02 .07 0" size=".09"/>
+          <geom name="pelvis_to_base" type="cylinder" fromto="0 0 0 0 0 -0.5" size="0.04" rgba="0.4 0.4 0.4 1"/>
 
-          <body name="thigh_right" pos="0 -.1 -.04">
-            <joint name="hip_x_right" axis="1 0 0" range="-0.5236 0.1745" damping="5" stiffness="10"/>
-            <joint name="hip_z_right" axis="0 0 1" range="-1.0472 0.6109" damping="5" stiffness="10"/>
-            <joint name="hip_y_right" axis="0 1 0" range="-2.6180 0.3491" damping="5" stiffness="10"/>
-            <geom name="thigh_right_geom" fromto="0 0 0 0 .01 -.34" class="thigh"/>
-
-            <body name="shin_right" pos="0 .01 -.4">
-              <joint name="knee_right" pos="0 0 .02" axis="0 -1 0" range="-2.7925 0.0349"/>
-              <geom name="shin_right_geom" class="shin"/>
-
-              <body name="foot_right" pos="0 0 -.39">
-                <joint name="ankle_y_right" pos="0 0 .08" axis="0 1 0" range="-0.8727 0.8727" stiffness="6"/>
-                <joint name="ankle_x_right" pos="0 0 .04" axis="1 0 .5" range="-0.8727 0.8727" stiffness="3"/>
-                <geom name="foot1_right" class="foot1"/>
-                <geom name="foot2_right" class="foot2"/>
-              </body>
+          <body name="base_link" pos="0 0 -0.5">
+            <geom name="chassis" type="box" size="0.2 0.15 0.1" pos="0 0 -0.1"/>
+            
+            <body name="wheel_left" pos="0 0.2 -0.15">
+              <joint name="wheel_left_joint" type="hinge" axis="0 1 0" limited="false" damping="0.5" armature="0.01"/>
+              <geom name="wheel_left_geom" type="cylinder" size=".15 .04" material="body" rgba="0.1 0.1 0.1 1" euler="1.5708 0 0"/>
             </body>
-          </body>
 
-          <body name="thigh_left" pos="0 .1 -.04">
-            <joint name="hip_x_left" axis="-1 0 0" range="-0.5236 0.1745" damping="5" stiffness="10"/>
-            <joint name="hip_z_left" axis="0 0 -1" range="-1.0472 0.6109" damping="5" stiffness="10"/>
-            <joint name="hip_y_left" axis="0 1 0" range="-2.6180 0.3491" damping="5" stiffness="10"/>
-            <geom name="thigh_left_geom" fromto="0 0 0 0 -.01 -.34" class="thigh"/>
-
-            <body name="shin_left" pos="0 -.01 -.4">
-              <joint name="knee_left" pos="0 0 .02" axis="0 -1 0" range="-2.7925 0.0349"/>
-              <geom name="shin_left_geom" class="shin"/>
-
-              <body name="foot_left" pos="0 0 -.39">
-                <joint name="ankle_y_left" pos="0 0 .08" axis="0 1 0" range="-0.8727 0.8727" stiffness="6"/>
-                <joint name="ankle_x_left" pos="0 0 .04" axis="-1 0 -.5" range="-0.8727 0.8727" stiffness="3"/>
-                <geom name="foot1_left" class="foot1"/>
-                <geom name="foot2_left" class="foot2"/>
-              </body>
+            <body name="wheel_right" pos="0 -0.2 -0.15">
+              <joint name="wheel_right_joint" type="hinge" axis="0 1 0" limited="false" damping="0.5" armature="0.01"/>
+              <geom name="wheel_right_geom" type="cylinder" size=".15 .04" material="body" rgba="0.1 0.1 0.1 1" euler="1.5708 0 0"/>
             </body>
+
+            <body name="front_caster" pos="0.2 0 -0.25">
+              <joint name="front_caster_ball_joint" type="ball" damping="0" limited="false" stiffness="0" armature="0"/>
+              <geom name="front_caster_sphere_geom" type="sphere" size="0.05" material="grid" friction="1 0.005 0.0001"/>
+            </body>
+
+            <body name="rear_caster" pos="-0.2 0 -0.25">
+              <joint name="rear_caster_ball_joint" type="ball" damping="0" limited="false" stiffness="0" armature="0"/>
+              <geom name="rear_caster_sphere_geom" type="sphere" size="0.05" material="grid" friction="1 0.005 0.0001"/>
+            </body>
+
           </body>
         </body>
       </body>
@@ -123,19 +85,12 @@
       <body name="punch_arm_right" pos="0 -.17 .06">
         <joint name="shoulder_yaw" axis="2 1 1" range="-1.4835 1.0472"/>
         <joint name="joint1" axis="0 -1 1" range="-1.4835 1.0472"/>
-        <geom name="punch_upper_arm_geom" fromto="0 0 0 .16 -.16 -.16" class="arm_upper" rgba="0.80 0.60 0.40 0.22"/>
-        <geom name="punch_shoulder_inside" type="sphere" pos="0 0.03 0" size="0.024" rgba="1.0 0.15 0.15 1" contype="0" conaffinity="0"/>
-        <geom name="punch_upper_arm_inside" type="capsule" fromto="0 0.018 0 .16 -.142 -.16" size="0.017" rgba="1.0 0.15 0.15 1" contype="0" conaffinity="0"/>
-        <geom name="punch_upper_arm_outside" type="capsule" fromto="0 -0.018 0 .16 -.178 -.16" size="0.008" rgba="0.25 0.90 1.0 1" contype="0" conaffinity="0"/>
-
+        <geom name="punch_upper_arm_geom" fromto="0 0 0 .16 -.16 -.16" class="arm_upper"/>
         <body name="punch_lower_arm_right" pos=".18 -.18 -.18">
           <joint name="joint2" axis="0 -1 1" range="-1.7453 0.8727" stiffness="0"/>
-          <geom name="punch_lower_arm_geom" fromto=".01 .01 .01 .17 .17 .17" class="arm_lower" rgba="0.80 0.60 0.40 0.22"/>
-          <geom name="punch_lower_arm_inside" type="capsule" fromto=".01 .022 .01 .17 .182 .17" size="0.013" rgba="1.0 0.15 0.15 1" contype="0" conaffinity="0"/>
-          <geom name="punch_lower_arm_outside" type="capsule" fromto=".01 -0.002 .01 .17 .158 .17" size="0.006" rgba="0.25 0.90 1.0 1" contype="0" conaffinity="0"/>
-
+          <geom name="punch_lower_arm_geom" fromto=".01 .01 .01 .17 .17 .17" class="arm_lower"/>
           <body name="punch_hand_right" pos=".18 .18 .18">
-            <geom name="punch_hand_geom" zaxis="1 1 1" class="hand" rgba="0.80 0.60 0.40 0.22" contype="1" conaffinity="2" condim="3" friction="1.0 0.1 0.1" solimp=".95 .99 .001" solref=".006 1"/>
+            <geom name="punch_hand_geom" zaxis="1 1 1" class="hand" contype="1" conaffinity="2" friction="1 0.1 0.1"/>
             <site name="end_effector" pos="0 0 0" size="0.022" rgba="1 1 1 1"/>
           </body>
         </body>
@@ -145,11 +100,9 @@
         <joint name="shoulder1_left" axis="-2 1 -1" range="-1.4835 1.0472"/>
         <joint name="shoulder2_left" axis="0 -1 -1" range="-1.4835 1.0472"/>
         <geom name="upper_arm_left_geom" fromto="0 0 0 .16 .16 -.16" class="arm_upper"/>
-
         <body name="lower_arm_left" pos=".18 .18 -.18">
-          <joint name="elbow_left" axis="0 -1 -1" range="-1.7453 0.8727" stiffness="0"/>
+          <joint name="elbow_left" axis="0 -1 -1" range="-1.7453 0.8727"/>
           <geom name="lower_arm_left_geom" fromto=".01 -.01 .01 .17 -.17 .17" class="arm_lower"/>
-
           <body name="hand_left" pos=".18 -.18 .18">
             <geom name="hand_left_geom" zaxis="1 -1 1" class="hand"/>
           </body>
@@ -157,62 +110,31 @@
       </body>
     </body>
 
-    <body name="target" pos="0.42 0 0.18">
+    <body name="target" pos="0.8 0 0.18">
       <body name="opponent_head" pos="0 0 0">
         <inertial pos="0.055 0 0" mass="4.0" diaginertia="0.013 0.013 0.013"/>
-        <joint name="opponent_head_slide" type="slide" axis="1 0 0" range="-0.015 0.08" damping="4" stiffness="60" limited="true"/>
+        <joint name="opponent_head_slide" type="slide" axis="1 0 0" range="-0.015 0.08" damping="4" stiffness="60"/>
         <site name="target_site" type="sphere" pos="0.03 0 0" size="0.03" rgba="1 0.2 0.2 0.2"/>
-        <geom name="opponent_face_target_geom" type="sphere" pos="0.03 0 0" size="0.085" rgba="1 0.2 0.2 0.28" contype="0" conaffinity="0"/>
-        <geom name="opponent_head_geom" type="sphere" pos="0.055 0 0" size="0.09" rgba="0.75 0.62 0.50 0.55" contype="2" conaffinity="1" condim="3" friction="1.0 0.1 0.1" solimp=".95 .99 .001" solref=".006 1"/>
-        <geom name="opponent_nose_geom" type="sphere" pos="0.0 0 0.005" size="0.012" rgba="0.95 0.55 0.45 0.9" contype="0" conaffinity="0"/>
+        <geom name="opponent_head_geom" type="sphere" pos="0.055 0 0" size="0.09" rgba="0.75 0.62 0.50 0.55" contype="2" conaffinity="1"/>
       </body>
-      <geom name="opponent_torso_geom" type="capsule" fromto="0.11 0 -0.12 0.16 0 -0.34" size="0.085" rgba="0.16 0.22 0.32 0.45" contype="0" conaffinity="0"/>
-      <geom name="opponent_shoulder_left_geom" type="sphere" pos="0.12 0.13 -0.12" size="0.04" rgba="0.16 0.22 0.32 0.45" contype="0" conaffinity="0"/>
-      <geom name="opponent_shoulder_right_geom" type="sphere" pos="0.12 -0.13 -0.12" size="0.04" rgba="0.16 0.22 0.32 0.45" contype="0" conaffinity="0"/>
+      <geom name="opponent_torso_geom" type="capsule" fromto="0.11 0 -0.12 0.16 0 -0.34" size="0.085" rgba="0.16 0.22 0.32 0.45"/>
     </body>
   </worldbody>
 
-  <contact>
-    <exclude body1="waist_lower" body2="thigh_right"/>
-    <exclude body1="waist_lower" body2="thigh_left"/>
-  </contact>
-
-  <tendon>
-    <fixed name="hamstring_right" limited="true" range="-0.3 2">
-      <joint joint="hip_y_right" coef=".5"/>
-      <joint joint="knee_right" coef="-.5"/>
-    </fixed>
-    <fixed name="hamstring_left" limited="true" range="-0.3 2">
-      <joint joint="hip_y_left" coef=".5"/>
-      <joint joint="knee_left" coef="-.5"/>
-    </fixed>
-  </tendon>
-
   <actuator>
-    <position name="hold_abdomen_z" joint="abdomen_z" ctrlrange="-0.7854 0.7854" kp="180"/>
-    <position name="hold_abdomen_y" joint="abdomen_y" ctrlrange="-1.3090 0.5236" kp="180"/>
-    <position name="hold_abdomen_x" joint="abdomen_x" ctrlrange="-0.6109 0.6109" kp="180"/>
+    <velocity name="wheel_left_vel" joint="wheel_left_joint" kv="10" ctrlrange="-10 10"/>
+    <velocity name="wheel_right_vel" joint="wheel_right_joint" kv="10" ctrlrange="-10 10"/>
 
-    <position name="hold_hip_x_right" joint="hip_x_right" ctrlrange="-0.5236 0.1745" kp="220"/>
-    <position name="hold_hip_z_right" joint="hip_z_right" ctrlrange="-1.0472 0.6109" kp="220"/>
-    <position name="hold_hip_y_right" joint="hip_y_right" ctrlrange="-2.6180 0.3491" kp="260"/>
-    <position name="hold_knee_right" joint="knee_right" ctrlrange="-2.7925 0.0349" kp="260"/>
-    <position name="hold_ankle_y_right" joint="ankle_y_right" ctrlrange="-0.8727 0.8727" kp="160"/>
-    <position name="hold_ankle_x_right" joint="ankle_x_right" ctrlrange="-0.8727 0.8727" kp="160"/>
+    <position name="hold_abdomen_z" joint="abdomen_z" kp="180"/>
+    <position name="hold_abdomen_y" joint="abdomen_y" kp="180"/>
+    <position name="hold_abdomen_x" joint="abdomen_x" kp="180"/>
+    
+    <position name="shoulder_yaw_position" joint="shoulder_yaw" kp="80.0" forcerange="-120 120"/>
+    <position name="joint1_position" joint="joint1" kp="120.0" forcerange="-180 180"/>
+    <position name="joint2_position" joint="joint2" kp="120.0" forcerange="-140 140"/>
 
-    <position name="hold_hip_x_left" joint="hip_x_left" ctrlrange="-0.5236 0.1745" kp="220"/>
-    <position name="hold_hip_z_left" joint="hip_z_left" ctrlrange="-1.0472 0.6109" kp="220"/>
-    <position name="hold_hip_y_left" joint="hip_y_left" ctrlrange="-2.6180 0.3491" kp="260"/>
-    <position name="hold_knee_left" joint="knee_left" ctrlrange="-2.7925 0.0349" kp="260"/>
-    <position name="hold_ankle_y_left" joint="ankle_y_left" ctrlrange="-0.8727 0.8727" kp="160"/>
-    <position name="hold_ankle_x_left" joint="ankle_x_left" ctrlrange="-0.8727 0.8727" kp="160"/>
-
-    <position name="hold_shoulder1_left" joint="shoulder1_left" ctrlrange="-1.4835 1.0472" kp="180"/>
-    <position name="hold_shoulder2_left" joint="shoulder2_left" ctrlrange="-1.4835 1.0472" kp="180"/>
-    <position name="hold_elbow_left" joint="elbow_left" ctrlrange="-1.7453 0.8727" kp="160"/>
-
-    <position name="shoulder_yaw_position" joint="shoulder_yaw" ctrlrange="-1.4835 1.0472" kp="80.0" forcelimited="true" forcerange="-120 120"/>
-    <position name="joint1_position" joint="joint1" ctrlrange="-1.4835 1.0472" kp="120.0" forcelimited="true" forcerange="-180 180"/>
-    <position name="joint2_position" joint="joint2" ctrlrange="-1.7453 0.8727" kp="120.0" forcelimited="true" forcerange="-140 140"/>
+    <position name="shoulder1_left_position" joint="shoulder1_left" kp="80.0" forcerange="-120 120"/>
+    <position name="shoulder2_left_position" joint="shoulder2_left" kp="120.0" forcerange="-180 180"/>
+    <position name="elbow_left_position" joint="elbow_left" kp="120.0" forcerange="-140 140"/>
   </actuator>
 </mujoco>
