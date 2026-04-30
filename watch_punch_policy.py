@@ -7,12 +7,20 @@ import mujoco.viewer
 import numpy as np
 from stable_baselines3 import PPO
 
-from punch_env import PunchArmEnv
+from punch_env import (
+    TARGET_DEPTH_BANDS,
+    TARGET_HEIGHT_BANDS,
+    TARGET_SIDE_BANDS,
+    PunchArmEnv,
+    filter_target_category_names,
+    target_category_names,
+)
 
 
 ROOT = Path(__file__).resolve().parent
 MODELS_DIR = ROOT / "models"
-DEFAULT_POLICY = MODELS_DIR / "punch_policy_ppo"
+DEFAULT_POLICY = MODELS_DIR / "different_targets.zip"
+CONTROL_MODES = ("arm", "arm-wheels", "arm-torso", "full")
 
 
 def parse_target(text):
@@ -24,25 +32,132 @@ def parse_target(text):
     return np.array(values, dtype=np.float64)
 
 
+def parse_category_list(text):
+    if text is None:
+        return None
+    categories = [part.strip() for part in text.split(",") if part.strip()]
+    if not categories:
+        raise argparse.ArgumentTypeError("Provide at least one target category.")
+
+    valid_categories = set(target_category_names())
+    unknown = [category for category in categories if category not in valid_categories]
+    if unknown:
+        valid = ", ".join(target_category_names())
+        raise argparse.ArgumentTypeError(
+            f"Unknown target categories: {', '.join(unknown)}. Valid categories: {valid}"
+        )
+    return categories
+
+
+def parse_axis_list(text, valid_values, axis_name):
+    if text is None:
+        return None
+    values = [part.strip() for part in text.split(",") if part.strip()]
+    if not values or values == ["all"]:
+        return None
+    unknown = [value for value in values if value not in valid_values]
+    if unknown:
+        valid = ", ".join(valid_values)
+        raise argparse.ArgumentTypeError(
+            f"Unknown {axis_name}: {', '.join(unknown)}. Valid values: {valid}, all"
+        )
+    return values
+
+
+def parse_depth_list(text):
+    return parse_axis_list(text, TARGET_DEPTH_BANDS, "target depths")
+
+
+def parse_height_list(text):
+    return parse_axis_list(text, TARGET_HEIGHT_BANDS, "target heights")
+
+
+def parse_side_list(text):
+    return parse_axis_list(text, TARGET_SIDE_BANDS, "target sides")
+
+
+def selected_target_categories(args):
+    if args.target_categories is not None:
+        return args.target_categories
+    return filter_target_category_names(
+        depths=args.target_depths,
+        heights=args.target_heights,
+        sides=args.target_sides,
+    )
+
+
+def target_is_static(args):
+    if args.static_target:
+        return True
+    return args.target_motion == "static"
+
+
+def print_episode_start(info):
+    target = info["target"]
+    print(
+        "Target case "
+        f"{info.get('target_category', 'unknown')} "
+        f"at x={target[0]:.3f}, y={target[1]:.3f}, z={target[2]:.3f}; "
+        f"punch range={info['punch_range']:.3f} m; "
+        f"facing={info['facing_alignment']:.2f}"
+    )
+
+
 def run(args):
-    model = PPO.load(args.policy)
+    if args.target is not None and args.target_categories is not None:
+        raise SystemExit("--target and --target-categories cannot be used together.")
+    if args.target_categories is not None and (
+        args.target_depths is not None
+        or args.target_heights is not None
+        or args.target_sides is not None
+    ):
+        raise SystemExit("--target-categories cannot be combined with target filters.")
+    if args.target is not None and (
+        args.target_depths is not None
+        or args.target_heights is not None
+        or args.target_sides is not None
+    ):
+        raise SystemExit("--target cannot be combined with target filters.")
+    if args.target_mode != "categories" and (
+        args.target_categories is not None
+        or args.target_depths is not None
+        or args.target_heights is not None
+        or args.target_sides is not None
+    ):
+        raise SystemExit("Target category filters only work with --target-mode categories.")
+
     env = PunchArmEnv(
         episode_steps=args.episode_steps,
         frame_skip=args.frame_skip,
         randomize_target=args.target is None,
-        moving_target=not args.static_target,
+        moving_target=not target_is_static(args),
+        target_mode=args.target_mode,
+        tries_per_category=args.tries_per_category,
+        shuffle_target_categories=args.shuffle_target_categories,
+        target_categories=selected_target_categories(args),
+        control_mode=args.control_mode,
         seed=args.seed,
     )
+    try:
+        model = PPO.load(args.policy, env=env)
+    except ValueError as exc:
+        raise SystemExit(
+            f"{args.policy} is not compatible with the current action/observation "
+            "spaces. Train a new policy before replaying."
+        ) from exc
     reset_options = {"target": args.target} if args.target is not None else None
-    obs, _ = env.reset(seed=args.seed, options=reset_options)
+    obs, reset_info = env.reset(seed=args.seed, options=reset_options)
 
     print(
         "Watching PPO punch policy\n"
         "  Close the viewer to stop.\n"
         "  A hit prints impact speed and contact force in the terminal.\n"
-        f"  Target movement: {'off' if args.static_target else 'on'}.\n"
+        f"  Target mode: {'manual' if args.target is not None else args.target_mode}.\n"
+        f"  Target movement: {'off' if target_is_static(args) else 'on'}.\n"
+        f"  Control mode: {args.control_mode}.\n"
         f"  Playback slowdown: {args.slowdown:.2f}x.\n"
     )
+    print_episode_start(reset_info)
 
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
         while viewer.is_running():
@@ -54,18 +169,26 @@ def run(args):
             if terminated:
                 print(
                     "PUNCH HIT "
-                    f"(impact speed {info['impact_speed']:.2f} m/s, "
+                    f"(category {info.get('target_category', 'unknown')}, "
+                    f"impact speed {info['impact_speed']:.2f} m/s, "
                     f"impact force {info['impact_force']:.1f} N, "
+                    f"punch range {info['punch_range']:.3f} m, "
+                    f"facing {info['facing_alignment']:.2f}, "
                     f"wind-up speed {info['max_windup_speed']:.2f} m/s)."
                 )
                 time.sleep(0.7)
-                obs, _ = env.reset(options=reset_options)
+                obs, reset_info = env.reset(options=reset_options)
+                print_episode_start(reset_info)
             elif truncated:
                 print(
                     "Episode ended without hit "
-                    f"(episode time limit reached, best distance {info['best_distance']:.3f} m)."
+                    f"(category {info.get('target_category', 'unknown')}, "
+                    f"episode time limit reached, best distance {info['best_distance']:.3f} m, "
+                    f"punch range {info['punch_range']:.3f} m, "
+                    f"facing {info['facing_alignment']:.2f})."
                 )
-                obs, _ = env.reset(options=reset_options)
+                obs, reset_info = env.reset(options=reset_options)
+                print_episode_start(reset_info)
 
             elapsed = time.time() - step_start
             frame_time = env.action_dt * args.slowdown
@@ -76,13 +199,25 @@ def run(args):
 def parse_args():
     parser = argparse.ArgumentParser(description="Replay a trained PPO punch policy.")
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
-    parser.add_argument("--episode-steps", type=int, default=20)
+    parser.add_argument(
+        "--control-mode",
+        choices=CONTROL_MODES,
+        default="arm-wheels",
+        help="Control mode used when the policy was trained. Default: arm-wheels",
+    )
+    parser.add_argument("--episode-steps", type=int, default=35)
     parser.add_argument("--frame-skip", type=int, default=2)
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument(
         "--static-target",
         action="store_true",
-        help="Keep the opponent head still instead of moving it during replay.",
+        help="Alias for --target-motion static.",
+    )
+    parser.add_argument(
+        "--target-motion",
+        choices=("moving", "static"),
+        default="moving",
+        help="Whether the opponent head moves during replay. Default: moving",
     )
     parser.add_argument(
         "--slowdown",
@@ -96,6 +231,49 @@ def parse_args():
         default=None,
         help="Optional fixed opponent-face target as x,y,z, for example: 0.42,0.0,0.18",
     )
+    parser.add_argument(
+        "--target-mode",
+        choices=("categories", "legacy"),
+        default="categories",
+        help="Target sampling mode when --target is not set. Default: categories",
+    )
+    parser.add_argument(
+        "--tries-per-category",
+        type=int,
+        default=1,
+        help="Number of replay episodes per target category before cycling. Default: 1",
+    )
+    parser.add_argument(
+        "--target-categories",
+        type=parse_category_list,
+        default=None,
+        help="Comma-separated target categories to replay, such as close_low_right,far_top_left.",
+    )
+    parser.add_argument(
+        "--target-depths",
+        type=parse_depth_list,
+        default=None,
+        help="Comma-separated depth buckets to replay: close,middle,far, or all.",
+    )
+    parser.add_argument(
+        "--target-heights",
+        type=parse_height_list,
+        default=None,
+        help="Comma-separated height buckets to replay: low,middle,top, or all.",
+    )
+    parser.add_argument(
+        "--target-sides",
+        type=parse_side_list,
+        default=None,
+        help="Comma-separated side buckets to replay: left,middle,right, or all.",
+    )
+    parser.add_argument(
+        "--no-shuffle-target-categories",
+        dest="shuffle_target_categories",
+        action="store_false",
+        help="Keep category replay order deterministic.",
+    )
+    parser.set_defaults(shuffle_target_categories=True)
     return parser.parse_args()
 
 
