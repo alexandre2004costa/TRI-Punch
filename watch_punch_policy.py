@@ -46,7 +46,9 @@ def print_episode_start(info):
     print(
         "Target case "
         f"{info.get('target_category', 'unknown')} "
-        f"at x={target[0]:.3f}, y={target[1]:.3f}, z={target[2]:.3f}"
+        f"at x={target[0]:.3f}, y={target[1]:.3f}, z={target[2]:.3f}; "
+        f"punch range={info['punch_range']:.3f} m; "
+        f"facing={info['facing_alignment']:.2f}"
     )
 
 
@@ -71,8 +73,8 @@ def run(args):
         model = PPO.load(args.policy, env=env)
     except ValueError as exc:
         raise SystemExit(
-            f"{args.policy} is not compatible with the wheel-enabled 5-action "
-            "environment. Train a new policy before replaying."
+            f"{args.policy} is not compatible with the current action/observation "
+            "spaces. Train a new policy before replaying."
         ) from exc
     reset_options = {"target": args.target} if args.target is not None else None
     obs, reset_info = env.reset(seed=args.seed, options=reset_options)
@@ -100,6 +102,8 @@ def run(args):
                     f"(category {info.get('target_category', 'unknown')}, "
                     f"impact speed {info['impact_speed']:.2f} m/s, "
                     f"impact force {info['impact_force']:.1f} N, "
+                    f"punch range {info['punch_range']:.3f} m, "
+                    f"facing {info['facing_alignment']:.2f}, "
                     f"wind-up speed {info['max_windup_speed']:.2f} m/s)."
                 )
                 time.sleep(0.7)
@@ -109,7 +113,9 @@ def run(args):
                 print(
                     "Episode ended without hit "
                     f"(category {info.get('target_category', 'unknown')}, "
-                    f"episode time limit reached, best distance {info['best_distance']:.3f} m)."
+                    f"episode time limit reached, best distance {info['best_distance']:.3f} m, "
+                    f"punch range {info['punch_range']:.3f} m, "
+                    f"facing {info['facing_alignment']:.2f})."
                 )
                 obs, reset_info = env.reset(options=reset_options)
                 print_episode_start(reset_info)
@@ -123,7 +129,7 @@ def run(args):
 def parse_args():
     parser = argparse.ArgumentParser(description="Replay a trained PPO punch policy.")
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
-    parser.add_argument("--episode-steps", type=int, default=25)
+    parser.add_argument("--episode-steps", type=int, default=35)
     parser.add_argument("--frame-skip", type=int, default=2)
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument(

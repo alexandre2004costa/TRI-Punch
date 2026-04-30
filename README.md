@@ -58,7 +58,8 @@ python train_punch_rl.py
 By default this resumes the latest checkpoint in `models/` and keeps training until you press `Space`.
 The training target also moves forward and sideways during each episode so the policy learns to hit a dodging head.
 The policy action now has 5 values: 3 arm joint commands plus left and right wheel velocity commands.
-Older 3-action checkpoints are incompatible; the trainer automatically starts a fresh PPO model if the latest checkpoint has the old spaces.
+The observation includes shoulder-to-target range and torso-facing alignment, and the reward includes a punch-range term centered around a shoulder-to-face distance of about 0.52 m, so the wheels are rewarded for moving into range before committing the arm and for backing away when too close.
+Older checkpoints with different action or observation spaces are incompatible; the trainer automatically starts a fresh PPO model if the latest checkpoint has the old spaces.
 
 This saves:
 - the final PPO policy in `models/punch_policy_ppo_new.zip`
@@ -92,6 +93,12 @@ Start a wheel policy from an old arm-only checkpoint:
 
 ```bash
 python train_punch_rl.py --init-from-arm-policy models/punch_policy_ppo --output models/punch_wheel_policy_ppo
+```
+
+Start the current range/facing policy from an older 5-action wheel checkpoint:
+
+```bash
+python train_punch_rl.py --init-from-wheel-policy best_models/different_targets.zip --total-tries 10000
 ```
 
 Example with TensorBoard logs:
@@ -177,6 +184,7 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 - `--device`: PyTorch device for PPO: `auto`, `cpu`, or `cuda`. Default: `auto`
 - `--resume-from`: optional existing PPO model path to continue training from. Default: latest checkpoint in `models/`
 - `--init-from-arm-policy`: start a fresh 5-action wheel policy by copying compatible weights from an old 3-action arm-only policy. Default: not set
+- `--init-from-wheel-policy`: start a fresh current-observation policy by copying compatible weights from an older 5-action wheel policy. Use this for checkpoints trained before `punch_range` and `facing_alignment` were added to the observation. Default: not set
 - `--new-model`: start a fresh PPO model instead of resuming the latest checkpoint. Default: off
 - `--tensorboard-log`: optional directory for TensorBoard logs. Default: not set
 
@@ -226,9 +234,12 @@ python watch_punch_policy.py --target 0.42,0.0,0.18 --slowdown 2.0
 
 - If you change the target geometry, reward logic, action space, or episode structure, retraining is recommended.
 - Hits are detected from MuJoCo contact between `punch_hand_geom` and `opponent_head_geom`; replay prints the measured normal contact force.
+- `punch_range` is the shoulder-to-face distance used for range shaping; the ideal band is approximately 0.44 m to 0.60 m.
+- `facing_alignment` is the horizontal dot product between the torso forward direction and the target direction; `1.0` means directly facing the target.
 - Category target placement combines distance, height, and side buckets such as `close_low_right`, `middle_top_left`, and `far_middle_middle`.
 - Episodes now end only on a hit or when the episode time limit is reached.
 - The replay script expects the model path without the `.zip` suffix when using the defaults or SB3-style save paths.
 - Saved artifacts are organized under `models/` to keep the workspace cleaner.
-- When using `--resume-from`, PPO continues from the loaded weights instead of starting from scratch, but the checkpoint must match the current 5-action wheel-enabled environment.
+- When using `--resume-from`, PPO continues from the loaded weights instead of starting from scratch, but the checkpoint must match the current action and observation spaces.
 - Use `--init-from-arm-policy` to transfer old 3-action arm training into a new 5-action wheel policy; the first three action outputs are copied and the two wheel outputs start fresh.
+- Use `--init-from-wheel-policy` to transfer an older 5-action wheel policy into the current range/facing observation space; the new observation inputs start fresh while compatible learned weights are copied.

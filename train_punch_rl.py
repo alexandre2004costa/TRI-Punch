@@ -23,8 +23,12 @@ CHECKPOINT_RE = re.compile(r"_(\d+)_steps\.zip$")
 UNLIMITED_TRAIN_CHUNK = 10_000
 OLD_ARM_OBS_SIZE = 25
 OLD_ARM_ACTION_SIZE = 3
+OLD_WHEEL_OBS_SIZE = 29
+WHEEL_ACTION_SIZE = 5
 WHEEL_OBS_INSERT_AT = 9
 WHEEL_OBS_SIZE = 4
+RANGE_AND_FACING_OBS_SIZE = 6
+EXPANDED_OBS_SIZE = WHEEL_OBS_SIZE + RANGE_AND_FACING_OBS_SIZE
 
 
 class StopOnSpaceCallback(BaseCallback):
@@ -181,19 +185,42 @@ def create_model(args, env):
     )
 
 
-def _copy_obs_expanded_layer(new_tensor, old_tensor):
-    if old_tensor.shape[1] != OLD_ARM_OBS_SIZE:
-        raise ValueError(f"expected old observation width {OLD_ARM_OBS_SIZE}, got {old_tensor.shape[1]}")
-    if new_tensor.shape[1] != OLD_ARM_OBS_SIZE + WHEEL_OBS_SIZE:
-        raise ValueError(f"expected new observation width {OLD_ARM_OBS_SIZE + WHEEL_OBS_SIZE}, got {new_tensor.shape[1]}")
+def _copy_obs_layer_with_insert(new_tensor, old_tensor, insert_at, inserted_size):
     if new_tensor.shape[0] != old_tensor.shape[0]:
         raise ValueError(
             f"hidden size mismatch: old layer has {old_tensor.shape[0]} rows, "
             f"new layer has {new_tensor.shape[0]}"
         )
+    expected_width = old_tensor.shape[1] + inserted_size
+    if new_tensor.shape[1] != expected_width:
+        raise ValueError(
+            f"expected new observation width {expected_width}, got {new_tensor.shape[1]}"
+        )
 
-    new_tensor[:, :WHEEL_OBS_INSERT_AT] = old_tensor[:, :WHEEL_OBS_INSERT_AT]
-    new_tensor[:, WHEEL_OBS_INSERT_AT + WHEEL_OBS_SIZE :] = old_tensor[:, WHEEL_OBS_INSERT_AT:]
+    new_tensor[:, :insert_at] = old_tensor[:, :insert_at]
+    new_tensor[:, insert_at + inserted_size :] = old_tensor[:, insert_at:]
+
+
+def _copy_arm_obs_expanded_layer(new_tensor, old_tensor):
+    if old_tensor.shape[1] != OLD_ARM_OBS_SIZE:
+        raise ValueError(f"expected old observation width {OLD_ARM_OBS_SIZE}, got {old_tensor.shape[1]}")
+    _copy_obs_layer_with_insert(
+        new_tensor,
+        old_tensor,
+        WHEEL_OBS_INSERT_AT,
+        EXPANDED_OBS_SIZE,
+    )
+
+
+def _copy_wheel_obs_expanded_layer(new_tensor, old_tensor):
+    if old_tensor.shape[1] != OLD_WHEEL_OBS_SIZE:
+        raise ValueError(f"expected old observation width {OLD_WHEEL_OBS_SIZE}, got {old_tensor.shape[1]}")
+    _copy_obs_layer_with_insert(
+        new_tensor,
+        old_tensor,
+        WHEEL_OBS_INSERT_AT + WHEEL_OBS_SIZE,
+        RANGE_AND_FACING_OBS_SIZE,
+    )
 
 
 def initialize_from_arm_policy(model, arm_policy_path):
@@ -226,7 +253,7 @@ def initialize_from_arm_policy(model, arm_policy_path):
                 "mlp_extractor.policy_net.0.weight",
                 "mlp_extractor.value_net.0.weight",
             ):
-                _copy_obs_expanded_layer(new_tensor, old_tensor)
+                _copy_arm_obs_expanded_layer(new_tensor, old_tensor)
                 transferred.append(name)
             elif name == "action_net.weight":
                 new_tensor[:OLD_ARM_ACTION_SIZE, :].copy_(old_tensor)
@@ -242,6 +269,43 @@ def initialize_from_arm_policy(model, arm_policy_path):
     return transferred
 
 
+def initialize_from_wheel_policy(model, wheel_policy_path):
+    old_model = PPO.load(wheel_policy_path, device=model.device)
+    if old_model.action_space.shape != (WHEEL_ACTION_SIZE,):
+        raise ValueError(
+            f"{wheel_policy_path} has action space {old_model.action_space.shape}, "
+            f"expected ({WHEEL_ACTION_SIZE},)"
+        )
+    if old_model.observation_space.shape != (OLD_WHEEL_OBS_SIZE,):
+        raise ValueError(
+            f"{wheel_policy_path} has observation space {old_model.observation_space.shape}, "
+            f"expected ({OLD_WHEEL_OBS_SIZE},) for a pre-range/facing wheel policy"
+        )
+
+    old_state = old_model.policy.state_dict()
+    new_state = model.policy.state_dict()
+    transferred = []
+
+    with torch.no_grad():
+        for name, old_tensor in old_state.items():
+            if name not in new_state:
+                continue
+
+            new_tensor = new_state[name]
+            if new_tensor.shape == old_tensor.shape:
+                new_tensor.copy_(old_tensor)
+                transferred.append(name)
+            elif name in (
+                "mlp_extractor.policy_net.0.weight",
+                "mlp_extractor.value_net.0.weight",
+            ):
+                _copy_wheel_obs_expanded_layer(new_tensor, old_tensor)
+                transferred.append(name)
+
+    model.policy.load_state_dict(new_state)
+    return transferred
+
+
 def load_model(path, args, env):
     try:
         model = PPO.load(path, env=env, device=args.device)
@@ -249,8 +313,10 @@ def load_model(path, args, env):
     except ValueError as exc:
         raise ValueError(
             f"{path} is not compatible with the current environment spaces. "
-            "The wheel-enabled model now uses 5 actions, so older 3-action "
-            "checkpoints need a fresh PPO model."
+            "A checkpoint can have the right 5-action space but still fail if "
+            "its observation width differs. Use --init-from-wheel-policy for "
+            "old 5-action/29-observation wheel policies, or --init-from-arm-policy "
+            "for old 3-action/25-observation arm policies."
         ) from exc
     model.verbose = 1
     if args.tensorboard_log is not None:
@@ -301,8 +367,17 @@ def learn(model, args, callback, reset_num_timesteps):
 
 
 def train(args):
-    if args.resume_from is not None and args.init_from_arm_policy is not None:
-        raise SystemExit("--resume-from and --init-from-arm-policy cannot be used together.")
+    init_args = [
+        name
+        for name, value in (
+            ("--resume-from", args.resume_from),
+            ("--init-from-arm-policy", args.init_from_arm_policy),
+            ("--init-from-wheel-policy", args.init_from_wheel_policy),
+        )
+        if value is not None
+    ]
+    if len(init_args) > 1:
+        raise SystemExit(f"{' and '.join(init_args)} cannot be used together.")
     if args.tries_per_category < 1:
         raise SystemExit("--tries-per-category must be at least 1.")
     if args.total_tries is not None and args.total_tries < 1:
@@ -333,6 +408,17 @@ def train(args):
             f"Created a new wheel-enabled PPO model initialized from {args.init_from_arm_policy}"
         )
         print(f"Transferred {len(transferred)} policy tensors from the arm-only model.")
+        reset_num_timesteps = True
+    elif args.init_from_wheel_policy is not None:
+        model = create_model(args, env)
+        try:
+            transferred = initialize_from_wheel_policy(model, args.init_from_wheel_policy)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(
+            f"Created a new range/facing PPO model initialized from {args.init_from_wheel_policy}"
+        )
+        print(f"Transferred {len(transferred)} policy tensors from the previous wheel model.")
         reset_num_timesteps = True
     elif args.resume_from is not None:
         try:
@@ -402,7 +488,7 @@ def parse_args():
             "category mode trains one balanced try pass; legacy mode trains until Space is pressed."
         ),
     )
-    parser.add_argument("--episode-steps", type=int, default=25)
+    parser.add_argument("--episode-steps", type=int, default=35)
     parser.add_argument("--frame-skip", type=int, default=2)
     parser.add_argument(
         "--static-target",
@@ -477,6 +563,16 @@ def parse_args():
         help=(
             "Start a new 5-action wheel policy initialized from an old 3-action "
             "arm-only PPO policy. This is transfer learning, not a normal resume."
+        ),
+    )
+    parser.add_argument(
+        "--init-from-wheel-policy",
+        type=Path,
+        default=None,
+        help=(
+            "Start a new current-observation policy initialized from an older "
+            "5-action wheel PPO policy that did not yet observe punch range or facing. "
+            "This is transfer learning, not a normal resume."
         ),
     )
     parser.add_argument(

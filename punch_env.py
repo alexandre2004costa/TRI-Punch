@@ -18,6 +18,10 @@ JOINT_HALF_RANGE = 0.5 * (JOINT_HIGH - JOINT_LOW)
 MAX_WHEEL_SPEED = 10.0
 
 MAX_REACH = 0.76
+PUNCH_RANGE_IDEAL = 0.46
+PUNCH_RANGE_TOLERANCE = 0.04
+PUNCH_RANGE_MAX_ERROR = 0.25
+FACING_ALIGNMENT_MAX_ERROR = 2.0
 FACE_TARGET_RADIUS = 0.085
 MIN_PUNCH_SPEED = 1.0
 MAX_FORCE_REWARD = 600.0
@@ -90,6 +94,10 @@ def _distance_to_sphere(point, center, radius):
     return max(0.0, center_distance - radius)
 
 
+def _deadband_error(value, target, tolerance):
+    return max(0.0, abs(float(value) - float(target)) - float(tolerance))
+
+
 def _sample_range(rng, bounds):
     return float(rng.uniform(bounds[0], bounds[1]))
 
@@ -107,9 +115,11 @@ class PunchArmEnv(gym.Env):
         left and right wheel velocity.
 
     Reward:
-        Dense distance/progress terms, a small wind-up reward for moving away
-        from the opponent face early, and a large hit bonus scaled by impact
-        velocity. Episodes end only on a hit or when the time limit expires.
+        Dense hand distance/progress terms, punch-range shaping that rewards
+        driving into the ideal arm reach from either side, and a large hit bonus
+        scaled by impact velocity. The base is also rewarded for facing the
+        target before committing the punch. Episodes end only on a hit or when
+        the time limit expires.
     """
 
     metadata = {"render_modes": []}
@@ -142,7 +152,7 @@ class PunchArmEnv(gym.Env):
         self.rng = np.random.default_rng(seed)
 
         self.action_size = 5
-        self.observation_size = 29
+        self.observation_size = 35
         self.action_dt = self.model.opt.timestep * self.frame_skip
         self.max_command_speed = np.array([3.0, 5.0, 6.0], dtype=np.float64)
         self.action_space = spaces.Box(
@@ -212,6 +222,12 @@ class PunchArmEnv(gym.Env):
         )
         self.target_body_id = _name_id(
             self.model, mujoco.mjtObj.mjOBJ_BODY, "target"
+        )
+        self.torso_body_id = _name_id(
+            self.model, mujoco.mjtObj.mjOBJ_BODY, "torso"
+        )
+        self.punch_shoulder_body_id = _name_id(
+            self.model, mujoco.mjtObj.mjOBJ_BODY, "punch_arm_right"
         )
         self.punch_hand_geom_id = _name_id(
             self.model, mujoco.mjtObj.mjOBJ_GEOM, "punch_hand_geom"
@@ -284,6 +300,9 @@ class PunchArmEnv(gym.Env):
         target_pos = self.target_pos.copy()
         direction_to_target = _unit(target_pos - start_pos)
         previous_distance = self.distance_to_face(start_pos)
+        previous_punch_range = self.punch_range_distance
+        previous_range_error = self._punch_range_error(previous_punch_range)
+        previous_facing_score = self.facing_target_score
 
         self.commanded += arm_action * self.max_command_speed * self.action_dt
         self.commanded = np.clip(self.commanded, JOINT_LOW, JOINT_HIGH)
@@ -306,9 +325,18 @@ class PunchArmEnv(gym.Env):
         end_velocity = (end_pos - start_pos) / self.action_dt
         distance = self.distance_to_face(end_pos)
         progress = previous_distance - distance
+        punch_range = self.punch_range_distance
+        range_error = self._punch_range_error(punch_range)
+        range_progress = previous_range_error - range_error
+        range_score = self._punch_range_score(range_error)
+        facing_alignment = self.facing_target_alignment
+        facing_score = self._facing_score(facing_alignment)
+        facing_progress = facing_score - previous_facing_score
         forward_speed = float(np.dot(end_velocity, direction_to_target))
         punch_speed = max(forward_speed, 0.0)
         windup_speed = max(-forward_speed, 0.0)
+        arm_activity = _norm(arm_action)
+        punch_setup_score = range_score * facing_score
 
         if self.steps < 55 and previous_distance > 0.12:
             self.max_windup_speed = max(self.max_windup_speed, windup_speed)
@@ -316,7 +344,15 @@ class PunchArmEnv(gym.Env):
         reward = 0.0
         reward += 9.0 * progress
         reward -= 1.4 * distance
-        reward += 0.15 * punch_speed
+        reward += 3.0 * range_progress
+        reward += 0.12 * range_score
+        reward -= 0.45 * range_error
+        reward += 0.8 * facing_progress
+        reward += 0.10 * facing_score
+        reward -= 0.12 * (1.0 - facing_score)
+        reward += (0.05 + 0.16 * punch_setup_score) * punch_speed
+        reward += 0.06 * arm_activity * punch_setup_score
+        reward -= 0.03 * arm_activity * (1.0 - punch_setup_score)
         reward += 0.08 * self.max_windup_speed
         reward -= 0.015 * float(np.dot(arm_action, arm_action))
         reward -= 0.004 * float(np.dot(wheel_action, wheel_action))
@@ -360,6 +396,9 @@ class PunchArmEnv(gym.Env):
         windup_speed,
         timed_out=False,
     ):
+        punch_range = self.punch_range_distance
+        punch_range_error = self._punch_range_error(punch_range)
+        facing_alignment = self.facing_target_alignment
         return {
             "distance": distance,
             "hit": hit,
@@ -370,6 +409,11 @@ class PunchArmEnv(gym.Env):
             "forward_speed": punch_speed,
             "max_windup_speed": windup_speed,
             "best_distance": self.best_distance,
+            "punch_range": punch_range,
+            "punch_range_error": punch_range_error,
+            "punch_range_score": self._punch_range_score(punch_range_error),
+            "facing_alignment": facing_alignment,
+            "facing_score": self._facing_score(facing_alignment),
             "target": self.target_pos.copy(),
             "target_category": self.current_target_category,
             "target_velocity": self.target_velocity.copy(),
@@ -415,15 +459,64 @@ class PunchArmEnv(gym.Env):
         return self.data.site_xpos[self.end_effector_site_id].copy()
 
     @property
+    def punch_shoulder_pos(self):
+        return self.data.xpos[self.punch_shoulder_body_id].copy()
+
+    @property
+    def torso_pos(self):
+        return self.data.xpos[self.torso_body_id].copy()
+
+    @property
+    def torso_forward(self):
+        torso_xmat = self.data.xmat[self.torso_body_id].reshape(3, 3)
+        return torso_xmat[:, 0].copy()
+
+    @property
+    def punch_range_distance(self):
+        return _norm(self.target_pos - self.punch_shoulder_pos)
+
+    @property
+    def shoulder_to_target(self):
+        return self.target_pos - self.punch_shoulder_pos
+
+    @property
+    def facing_target_alignment(self):
+        forward = self.torso_forward
+        target_direction = self.target_pos - self.torso_pos
+        forward[2] = 0.0
+        target_direction[2] = 0.0
+        return float(np.clip(np.dot(_unit(forward), _unit(target_direction)), -1.0, 1.0))
+
+    @property
+    def facing_target_score(self):
+        return self._facing_score(self.facing_target_alignment)
+
+    @property
     def distance_to_target(self):
         return self.distance_to_face(self.end_effector_pos)
 
     def distance_to_face(self, point):
         return _distance_to_sphere(point, self.target_pos, FACE_TARGET_RADIUS)
 
+    def _punch_range_error(self, range_distance):
+        return _deadband_error(
+            range_distance,
+            PUNCH_RANGE_IDEAL,
+            PUNCH_RANGE_TOLERANCE,
+        )
+
+    def _punch_range_score(self, range_error):
+        return max(0.0, 1.0 - min(float(range_error) / PUNCH_RANGE_MAX_ERROR, 1.0))
+
+    def _facing_score(self, facing_alignment):
+        facing_error = 1.0 - float(facing_alignment)
+        return max(0.0, 1.0 - min(facing_error / FACING_ALIGNMENT_MAX_ERROR, 1.0))
+
     @property
     def observation(self):
         rel_target = (self.target_pos - self.end_effector_pos) / MAX_REACH
+        punch_range = self.punch_range_distance
+        punch_range_error = self._punch_range_error(punch_range)
         end_velocity = (
             self.end_effector_pos - self.previous_end_effector_pos
         ) / max(self.action_dt, 1e-8)
@@ -439,6 +532,15 @@ class PunchArmEnv(gym.Env):
                 command_norm,
                 wheel_velocity_norm,
                 wheel_command_norm,
+                self.shoulder_to_target / MAX_REACH,
+                np.array(
+                    [
+                        punch_range / MAX_REACH,
+                        punch_range_error / PUNCH_RANGE_MAX_ERROR,
+                        self.facing_target_alignment,
+                    ],
+                    dtype=np.float64,
+                ),
                 self.target_pos / MAX_REACH,
                 self.end_effector_pos / MAX_REACH,
                 rel_target,
