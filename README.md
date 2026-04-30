@@ -57,9 +57,24 @@ python train_punch_rl.py
 
 By default this resumes the latest checkpoint in `models/` and keeps training until you press `Space`.
 The training target also moves forward and sideways during each episode so the policy learns to hit a dodging head.
-The policy action now has 5 values: 3 arm joint commands plus left and right wheel velocity commands.
+The policy action has 3 to 6 values depending on `--control-mode`: arm only, arm+torso, arm+wheels, or full arm+torso+wheels.
 The observation includes shoulder-to-target range and torso-facing alignment, and the reward includes a punch-range term centered around a shoulder-to-face distance of about 0.52 m, so the wheels are rewarded for moving into range before committing the arm and for backing away when too close.
 Older checkpoints with different action or observation spaces are incompatible; the trainer automatically starts a fresh PPO model if the latest checkpoint has the old spaces.
+
+Run a TODO curriculum phase by name:
+
+```bash
+python train_punch_rl.py --curriculum-phase arm-static-center
+python train_punch_rl.py --curriculum-phase moving-easy --resume-from models/static_all_targets
+```
+
+Enable or disable PPO control groups:
+
+```bash
+python train_punch_rl.py --control-mode arm --target-motion static --target-depths close,middle --target-heights middle --target-sides middle --output models/arm_static_center
+python train_punch_rl.py --control-mode arm-torso --target-motion static --target-sides left,right --init-from-control-policy models/arm_static_varied --output models/arm_torso_static_turning
+python train_punch_rl.py --control-mode full --target-motion static --init-from-control-policy models/arm_torso_static_turning --output models/full_static_center
+```
 
 This saves:
 - the final PPO policy in `models/punch_policy_ppo_new.zip`
@@ -81,6 +96,12 @@ Train only selected categories:
 
 ```bash
 python train_punch_rl.py --target-categories close_low_right,far_top_left,far_middle_middle --tries-per-category 3
+```
+
+Train by target buckets instead of spelling out every category:
+
+```bash
+python train_punch_rl.py --target-motion static --target-depths close,far --target-heights middle --target-sides all
 ```
 
 Start a new policy instead of resuming the latest checkpoint:
@@ -152,12 +173,18 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 ### Episode and task structure
 
 - `--total-timesteps`: optional total PPO environment steps to train for. Default: one balanced try pass in category mode, or train until `Space` in legacy mode
-- `--episode-steps`: hard maximum episode length. Default: `20`
+- `--curriculum-phase`: apply defaults for one TODO phase, such as `smoke`, `arm-static-center`, `arm-torso-static-turning`, `full-static-center`, `moving-easy`, or `final`
+- `--control-mode`: PPO action controls to expose: `arm`, `arm-wheels`, `arm-torso`, or `full`. Changing this changes the action space
+- `--episode-steps`: hard maximum episode length. Default: `35`
 - `--frame-skip`: MuJoCo steps per control step. Default: `2`
-- `--static-target`: keep the opponent head still instead of moving it during training. Default: off
+- `--target-motion`: `moving` or `static`. Default: `moving`
+- `--static-target`: alias for `--target-motion static`
 - `--target-mode`: target sampling mode, `categories` or `legacy`. Default: `categories`
 - `--tries-per-category`: number of tries per category in category mode. Default: `3`
 - `--target-categories`: optional comma-separated subset of categories, such as `close_low_right,far_top_left`
+- `--target-depths`: category depth buckets: `close`, `middle`, `far`, or `all`
+- `--target-heights`: category height buckets: `low`, `middle`, `top`, or `all`
+- `--target-sides`: category side buckets: `left`, `middle`, `right`, or `all`
 - `--total-tries`: stop after a fixed number of completed tries/episodes. Default: one balanced category pass in category mode
 - `--no-shuffle-target-categories`: keep category tries in deterministic order instead of shuffling each pass
 
@@ -180,11 +207,12 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 - `--checkpoint-freq`: save a checkpoint every N training steps. Default: `20000`
 - `--eval-episodes`: number of final evaluation episodes after training. Default: `10`
 - `--seed`: random seed. Default: `7`
-- `--output`: base path for the saved final model. Default: `models/punch_policy_ppo_new`
+- `--output`: base path for the saved final model. Default: `models/different_targets`
 - `--device`: PyTorch device for PPO: `auto`, `cpu`, or `cuda`. Default: `auto`
 - `--resume-from`: optional existing PPO model path to continue training from. Default: latest checkpoint in `models/`
-- `--init-from-arm-policy`: start a fresh 5-action wheel policy by copying compatible weights from an old 3-action arm-only policy. Default: not set
-- `--init-from-wheel-policy`: start a fresh current-observation policy by copying compatible weights from an older 5-action wheel policy. Use this for checkpoints trained before `punch_range` and `facing_alignment` were added to the observation. Default: not set
+- `--init-from-arm-policy`: start a fresh policy by copying compatible weights from a 3-action arm-only policy. Default: not set
+- `--init-from-wheel-policy`: start a fresh policy by copying compatible weights from a 5-action wheel policy, including when adding torso control. Default: not set
+- `--init-from-control-policy`: start a fresh current-observation policy by copying compatible controls by name, such as arm -> arm+torso or arm+torso -> full. Default: not set
 - `--new-model`: start a fresh PPO model instead of resuming the latest checkpoint. Default: off
 - `--tensorboard-log`: optional directory for TensorBoard logs. Default: not set
 

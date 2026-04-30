@@ -11,11 +11,15 @@ MODEL_PATH = ROOT / "humanoid_punch.xml"
 
 LOW_GUARD_POSE = np.array([0.109, -0.067, -0.7], dtype=np.float64)
 WHEEL_STOP = np.zeros(2, dtype=np.float64)
+TORSO_CENTER = 0.0
+TORSO_LOW = -0.7854
+TORSO_HIGH = 0.7854
 JOINT_LOW = np.array([-1.4835, -1.4835, -1.7453], dtype=np.float64)
 JOINT_HIGH = np.array([1.0472, 1.0472, 0.8727], dtype=np.float64)
 JOINT_CENTER = 0.5 * (JOINT_LOW + JOINT_HIGH)
 JOINT_HALF_RANGE = 0.5 * (JOINT_HIGH - JOINT_LOW)
 MAX_WHEEL_SPEED = 10.0
+MAX_TORSO_SPEED = 2.0
 
 MAX_REACH = 0.76
 PUNCH_RANGE_IDEAL = 0.46
@@ -58,6 +62,9 @@ TARGET_SIDE_BANDS = {
 TARGET_CATEGORIES = tuple(
     {
         "name": f"{depth}_{height}_{side}",
+        "depth": depth,
+        "height": height,
+        "side": side,
         "x": x_range,
         "y": y_range,
         "z": z_range,
@@ -106,13 +113,29 @@ def target_category_names():
     return [category["name"] for category in TARGET_CATEGORIES]
 
 
+def filter_target_category_names(depths=None, heights=None, sides=None):
+    depths = set(depths) if depths is not None else None
+    heights = set(heights) if heights is not None else None
+    sides = set(sides) if sides is not None else None
+
+    names = []
+    for category in TARGET_CATEGORIES:
+        if depths is not None and category["depth"] not in depths:
+            continue
+        if heights is not None and category["height"] not in heights:
+            continue
+        if sides is not None and category["side"] not in sides:
+            continue
+        names.append(category["name"])
+    return names
+
+
 class PunchArmEnv(gym.Env):
     """Small MuJoCo RL environment for learning a fast arm punch.
 
     Action:
-        Five values in [-1, 1]. The first three change the commanded positions
-        of shoulder yaw, shoulder pitch, and elbow bend. The final two command
-        left and right wheel velocity.
+        Three to six values in [-1, 1], depending on control_mode. The arm is
+        always controlled; wheels and torso rotation can be added.
 
     Reward:
         Dense hand distance/progress terms, punch-range shaping that rewards
@@ -135,6 +158,7 @@ class PunchArmEnv(gym.Env):
         tries_per_category=3,
         shuffle_target_categories=True,
         target_categories=None,
+        control_mode="arm-wheels",
         seed=None,
     ):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
@@ -147,11 +171,18 @@ class PunchArmEnv(gym.Env):
         self.tries_per_category = max(1, int(tries_per_category))
         self.shuffle_target_categories = shuffle_target_categories
         self.target_categories = self._resolve_target_categories(target_categories)
+        self.control_mode = self._normalize_control_mode(control_mode)
+        self.control_wheels = self.control_mode in ("arm-wheels", "full")
+        self.control_torso = self.control_mode in ("arm-torso", "full")
         self.target_sequence = []
         self.target_sequence_index = 0
         self.rng = np.random.default_rng(seed)
 
-        self.action_size = 5
+        self.action_size = 3
+        if self.control_wheels:
+            self.action_size += 2
+        if self.control_torso:
+            self.action_size += 1
         self.observation_size = 35
         self.action_dt = self.model.opt.timestep * self.frame_skip
         self.max_command_speed = np.array([3.0, 5.0, 6.0], dtype=np.float64)
@@ -186,6 +217,9 @@ class PunchArmEnv(gym.Env):
                 _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "wheel_right_vel"),
             ],
             dtype=np.int32,
+        )
+        self.torso_actuator_id = _name_id(
+            self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "hold_abdomen_z"
         )
         self.arm_joint_ids = np.array(
             [
@@ -238,6 +272,7 @@ class PunchArmEnv(gym.Env):
 
         self.commanded = LOW_GUARD_POSE.copy()
         self.wheel_command = WHEEL_STOP.copy()
+        self.torso_command = TORSO_CENTER
         self.previous_end_effector_pos = np.zeros(3, dtype=np.float64)
         self.steps = 0
         self.max_windup_speed = 0.0
@@ -261,10 +296,12 @@ class PunchArmEnv(gym.Env):
         mujoco.mj_resetData(self.model, self.data)
         self.commanded = LOW_GUARD_POSE.copy()
         self.wheel_command = WHEEL_STOP.copy()
+        self.torso_command = TORSO_CENTER
         self.data.qpos[self.qpos_adr] = LOW_GUARD_POSE
         self.data.qvel[:] = 0.0
         self.data.ctrl[self.arm_actuator_ids] = self.commanded
         self.data.ctrl[self.wheel_actuator_ids] = self.wheel_command
+        self.data.ctrl[self.torso_actuator_id] = self.torso_command
 
         if target is None:
             target = self._sample_target() if self.randomize_target else None
@@ -294,8 +331,18 @@ class PunchArmEnv(gym.Env):
                 f"Expected action shape ({self.action_size},), got {action.shape}"
             )
         action = np.clip(action, -1.0, 1.0)
-        arm_action = action[:3]
-        wheel_action = action[3:]
+        action_index = 0
+        arm_action = action[action_index : action_index + 3]
+        action_index += 3
+        if self.control_wheels:
+            wheel_action = action[action_index : action_index + 2]
+            action_index += 2
+        else:
+            wheel_action = WHEEL_STOP
+        if self.control_torso:
+            torso_action = float(action[action_index])
+        else:
+            torso_action = 0.0
         start_pos = self.end_effector_pos.copy()
         target_pos = self.target_pos.copy()
         direction_to_target = _unit(target_pos - start_pos)
@@ -307,8 +354,11 @@ class PunchArmEnv(gym.Env):
         self.commanded += arm_action * self.max_command_speed * self.action_dt
         self.commanded = np.clip(self.commanded, JOINT_LOW, JOINT_HIGH)
         self.wheel_command = wheel_action * MAX_WHEEL_SPEED
+        self.torso_command += torso_action * MAX_TORSO_SPEED * self.action_dt
+        self.torso_command = float(np.clip(self.torso_command, TORSO_LOW, TORSO_HIGH))
         self.data.ctrl[self.arm_actuator_ids] = self.commanded
         self.data.ctrl[self.wheel_actuator_ids] = self.wheel_command
+        self.data.ctrl[self.torso_actuator_id] = self.torso_command
 
         contact_hit = False
         contact_force = 0.0
@@ -356,6 +406,7 @@ class PunchArmEnv(gym.Env):
         reward += 0.08 * self.max_windup_speed
         reward -= 0.015 * float(np.dot(arm_action, arm_action))
         reward -= 0.004 * float(np.dot(wheel_action, wheel_action))
+        reward -= 0.003 * torso_action * torso_action
         arm_qvel = self.data.qvel[self.qvel_adr]
         reward -= 0.001 * float(np.dot(arm_qvel, arm_qvel))
 
@@ -417,8 +468,10 @@ class PunchArmEnv(gym.Env):
             "target": self.target_pos.copy(),
             "target_category": self.current_target_category,
             "target_velocity": self.target_velocity.copy(),
+            "control_mode": self.control_mode,
             "wheel_command": self.wheel_command.copy(),
             "wheel_velocity": self.data.qvel[self.wheel_qvel_adr].copy(),
+            "torso_command": self.torso_command,
             "timed_out": timed_out,
         }
 
@@ -568,6 +621,15 @@ class PunchArmEnv(gym.Env):
                 raise ValueError(f"Unknown target category '{name}'. Valid categories: {valid}")
             categories.append(TARGET_CATEGORIES_BY_NAME[name])
         return categories
+
+    def _normalize_control_mode(self, control_mode):
+        control_mode = str(control_mode).replace("_", "-")
+        valid_modes = ("arm", "arm-wheels", "arm-torso", "full")
+        if control_mode not in valid_modes:
+            raise ValueError(
+                f"Unknown control_mode '{control_mode}'. Valid modes: {', '.join(valid_modes)}"
+            )
+        return control_mode
 
     def _rebuild_target_sequence(self):
         self.target_sequence = []

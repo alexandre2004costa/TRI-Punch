@@ -13,7 +13,14 @@ from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.monitor import Monitor
 import torch
 
-from punch_env import PunchArmEnv, target_category_names
+from punch_env import (
+    TARGET_DEPTH_BANDS,
+    TARGET_HEIGHT_BANDS,
+    TARGET_SIDE_BANDS,
+    PunchArmEnv,
+    filter_target_category_names,
+    target_category_names,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -29,6 +36,140 @@ WHEEL_OBS_INSERT_AT = 9
 WHEEL_OBS_SIZE = 4
 RANGE_AND_FACING_OBS_SIZE = 6
 EXPANDED_OBS_SIZE = WHEEL_OBS_SIZE + RANGE_AND_FACING_OBS_SIZE
+CONTROL_MODES = ("arm", "arm-wheels", "arm-torso", "full")
+
+CURRICULUM_PHASES = {
+    "smoke": {
+        "control_mode": "arm",
+        "target_motion": "static",
+        "target_categories": ["close_middle_middle"],
+        "total_timesteps": 2_000,
+        "output": MODELS_DIR / "smoke_arm_static_close",
+        "new_model": True,
+    },
+    "arm-static-center": {
+        "control_mode": "arm",
+        "target_motion": "static",
+        "target_categories": ["close_middle_middle", "middle_middle_middle"],
+        "output": MODELS_DIR / "arm_static_center",
+    },
+    "arm-static-varied": {
+        "control_mode": "arm",
+        "target_motion": "static",
+        "target_categories": filter_target_category_names(depths=("close", "middle")),
+        "output": MODELS_DIR / "arm_static_varied",
+    },
+    "arm-torso-static-turning": {
+        "control_mode": "arm-torso",
+        "target_motion": "static",
+        "target_categories": [
+            "close_middle_middle",
+            "middle_middle_middle",
+            "close_middle_left",
+            "close_middle_right",
+            "middle_middle_left",
+            "middle_middle_right",
+        ],
+        "output": MODELS_DIR / "arm_torso_static_turning",
+        "total_tries": 6_000,
+    },
+    "full-static-center": {
+        "control_mode": "full",
+        "target_motion": "static",
+        "target_categories": ["close_middle_middle", "middle_middle_middle"],
+        "output": MODELS_DIR / "full_static_center",
+        "total_tries": 2_000,
+    },
+    "wheel-static-center": {
+        "control_mode": "arm-wheels",
+        "target_motion": "static",
+        "target_categories": ["close_middle_middle", "middle_middle_middle"],
+        "output": MODELS_DIR / "wheel_static_center",
+        "total_tries": 2_000,
+    },
+    "full-static-turning": {
+        "control_mode": "full",
+        "target_motion": "static",
+        "target_categories": [
+            "close_middle_middle",
+            "middle_middle_middle",
+            "close_middle_left",
+            "close_middle_right",
+            "middle_middle_left",
+            "middle_middle_right",
+        ],
+        "output": MODELS_DIR / "full_static_turning",
+        "total_tries": 6_000,
+    },
+    "wheel-static-turning": {
+        "control_mode": "arm-wheels",
+        "target_motion": "static",
+        "target_categories": [
+            "close_middle_middle",
+            "middle_middle_middle",
+            "close_middle_left",
+            "close_middle_right",
+            "middle_middle_left",
+            "middle_middle_right",
+        ],
+        "output": MODELS_DIR / "wheel_static_turning",
+        "total_tries": 6_000,
+    },
+    "wheel-static-range": {
+        "control_mode": "arm-wheels",
+        "target_motion": "static",
+        "target_categories": [
+            "close_middle_middle",
+            "middle_middle_middle",
+            "far_middle_middle",
+            "far_middle_left",
+            "far_middle_right",
+        ],
+        "output": MODELS_DIR / "wheel_static_range",
+        "total_tries": 6_000,
+    },
+    "static-all-targets": {
+        "control_mode": "full",
+        "target_motion": "static",
+        "target_categories": None,
+        "output": MODELS_DIR / "static_all_targets",
+        "total_tries": 10_000,
+    },
+    "moving-easy": {
+        "control_mode": "full",
+        "target_motion": "moving",
+        "target_categories": [
+            "close_middle_middle",
+            "middle_middle_middle",
+            "close_middle_left",
+            "close_middle_right",
+        ],
+        "output": MODELS_DIR / "moving_easy",
+        "total_tries": 6_000,
+    },
+    "moving-turn-range": {
+        "control_mode": "full",
+        "target_motion": "moving",
+        "target_categories": [
+            "close_middle_left",
+            "close_middle_right",
+            "middle_middle_left",
+            "middle_middle_right",
+            "far_middle_left",
+            "far_middle_right",
+            "far_middle_middle",
+        ],
+        "output": MODELS_DIR / "moving_turn_range",
+        "total_tries": 10_000,
+    },
+    "final": {
+        "control_mode": "full",
+        "target_motion": "moving",
+        "target_categories": None,
+        "output": MODELS_DIR / "punch_policy_ppo_final",
+        "total_tries": 20_000,
+    },
+}
 
 
 class StopOnSpaceCallback(BaseCallback):
@@ -107,11 +248,12 @@ def build_env(args):
         episode_steps=args.episode_steps,
         frame_skip=args.frame_skip,
         randomize_target=True,
-        moving_target=not args.static_target,
+        moving_target=not target_is_static(args),
         target_mode=args.target_mode,
         tries_per_category=args.tries_per_category,
         shuffle_target_categories=args.shuffle_target_categories,
-        target_categories=args.target_categories,
+        target_categories=selected_target_categories(args),
+        control_mode=args.control_mode,
         seed=args.seed,
     )
     return Monitor(env)
@@ -156,10 +298,92 @@ def parse_category_list(text):
     return categories
 
 
-def selected_category_count(args):
+def parse_axis_list(text, valid_values, axis_name):
+    if text is None:
+        return None
+    values = [part.strip() for part in text.split(",") if part.strip()]
+    if not values or values == ["all"]:
+        return None
+    unknown = [value for value in values if value not in valid_values]
+    if unknown:
+        valid = ", ".join(valid_values)
+        raise argparse.ArgumentTypeError(
+            f"Unknown {axis_name}: {', '.join(unknown)}. Valid values: {valid}, all"
+        )
+    return values
+
+
+def parse_depth_list(text):
+    return parse_axis_list(text, TARGET_DEPTH_BANDS, "target depths")
+
+
+def parse_height_list(text):
+    return parse_axis_list(text, TARGET_HEIGHT_BANDS, "target heights")
+
+
+def parse_side_list(text):
+    return parse_axis_list(text, TARGET_SIDE_BANDS, "target sides")
+
+
+def selected_target_categories(args):
     if args.target_categories is not None:
-        return len(args.target_categories)
-    return len(target_category_names())
+        return args.target_categories
+    return filter_target_category_names(
+        depths=args.target_depths,
+        heights=args.target_heights,
+        sides=args.target_sides,
+    )
+
+
+def selected_category_count(args):
+    return len(selected_target_categories(args))
+
+
+def target_is_static(args):
+    if args.static_target:
+        return True
+    return args.target_motion == "static"
+
+
+def option_was_provided(*option_names):
+    prefixes = tuple(f"{option}=" for option in option_names)
+    return any(
+        arg in option_names or arg.startswith(prefixes)
+        for arg in sys.argv[1:]
+    )
+
+
+def apply_curriculum_phase(args):
+    if args.curriculum_phase is None:
+        return
+
+    phase = CURRICULUM_PHASES[args.curriculum_phase]
+    option_map = {
+        "control_mode": ("--control-mode",),
+        "target_motion": ("--target-motion", "--static-target"),
+        "target_categories": ("--target-categories", "--target-depths", "--target-heights", "--target-sides"),
+        "total_timesteps": ("--total-timesteps",),
+        "total_tries": ("--total-tries",),
+        "output": ("--output",),
+        "new_model": (
+            "--new-model",
+            "--resume-from",
+            "--init-from-arm-policy",
+            "--init-from-wheel-policy",
+            "--init-from-control-policy",
+        ),
+    }
+    for key, option_names in option_map.items():
+        if key not in phase or option_was_provided(*option_names):
+            continue
+        setattr(args, key, phase[key])
+
+    if "target_categories" in phase and not option_was_provided(
+        "--target-categories", "--target-depths", "--target-heights", "--target-sides"
+    ):
+        args.target_depths = None
+        args.target_heights = None
+        args.target_sides = None
 
 
 def create_model(args, env):
@@ -230,10 +454,13 @@ def initialize_from_arm_policy(model, arm_policy_path):
             f"{arm_policy_path} has action space {old_model.action_space.shape}, "
             f"expected ({OLD_ARM_ACTION_SIZE},)"
         )
-    if old_model.observation_space.shape != (OLD_ARM_OBS_SIZE,):
+    if old_model.observation_space.shape not in (
+        (OLD_ARM_OBS_SIZE,),
+        model.observation_space.shape,
+    ):
         raise ValueError(
             f"{arm_policy_path} has observation space {old_model.observation_space.shape}, "
-            f"expected ({OLD_ARM_OBS_SIZE},)"
+            f"expected ({OLD_ARM_OBS_SIZE},) or {model.observation_space.shape}"
         )
 
     old_state = old_model.policy.state_dict()
@@ -252,7 +479,7 @@ def initialize_from_arm_policy(model, arm_policy_path):
             elif name in (
                 "mlp_extractor.policy_net.0.weight",
                 "mlp_extractor.value_net.0.weight",
-            ):
+            ) and old_tensor.shape[1] == OLD_ARM_OBS_SIZE:
                 _copy_arm_obs_expanded_layer(new_tensor, old_tensor)
                 transferred.append(name)
             elif name == "action_net.weight":
@@ -276,10 +503,13 @@ def initialize_from_wheel_policy(model, wheel_policy_path):
             f"{wheel_policy_path} has action space {old_model.action_space.shape}, "
             f"expected ({WHEEL_ACTION_SIZE},)"
         )
-    if old_model.observation_space.shape != (OLD_WHEEL_OBS_SIZE,):
+    if old_model.observation_space.shape not in (
+        (OLD_WHEEL_OBS_SIZE,),
+        model.observation_space.shape,
+    ):
         raise ValueError(
             f"{wheel_policy_path} has observation space {old_model.observation_space.shape}, "
-            f"expected ({OLD_WHEEL_OBS_SIZE},) for a pre-range/facing wheel policy"
+            f"expected ({OLD_WHEEL_OBS_SIZE},) or {model.observation_space.shape}"
         )
 
     old_state = old_model.policy.state_dict()
@@ -298,8 +528,117 @@ def initialize_from_wheel_policy(model, wheel_policy_path):
             elif name in (
                 "mlp_extractor.policy_net.0.weight",
                 "mlp_extractor.value_net.0.weight",
-            ):
+            ) and old_tensor.shape[1] == OLD_WHEEL_OBS_SIZE:
                 _copy_wheel_obs_expanded_layer(new_tensor, old_tensor)
+                transferred.append(name)
+            elif name == "action_net.weight":
+                action_count = min(new_tensor.shape[0], old_tensor.shape[0])
+                new_tensor[:action_count, :].copy_(old_tensor[:action_count, :])
+                transferred.append(name)
+            elif name == "action_net.bias":
+                action_count = min(new_tensor.shape[0], old_tensor.shape[0])
+                new_tensor[:action_count].copy_(old_tensor[:action_count])
+                transferred.append(name)
+            elif name == "log_std":
+                action_count = min(new_tensor.shape[0], old_tensor.shape[0])
+                new_tensor[:action_count].copy_(old_tensor[:action_count])
+                transferred.append(name)
+
+    model.policy.load_state_dict(new_state)
+    return transferred
+
+
+def action_index_map(control_mode):
+    control_mode = str(control_mode).replace("_", "-")
+    action_names = ["arm_0", "arm_1", "arm_2"]
+    if control_mode in ("arm-wheels", "full"):
+        action_names.extend(["wheel_left", "wheel_right"])
+    if control_mode in ("arm-torso", "full"):
+        action_names.append("torso")
+    return {name: index for index, name in enumerate(action_names)}
+
+
+def infer_control_mode_from_action_size(action_size):
+    return {
+        3: "arm",
+        4: "arm-torso",
+        5: "arm-wheels",
+        6: "full",
+    }.get(action_size)
+
+
+def _copy_action_rows_by_name(new_tensor, old_tensor, new_control_mode, old_control_mode):
+    new_actions = action_index_map(new_control_mode)
+    old_actions = action_index_map(old_control_mode)
+    copied = 0
+    for action_name, old_index in old_actions.items():
+        if action_name not in new_actions:
+            continue
+        new_index = new_actions[action_name]
+        new_tensor[new_index].copy_(old_tensor[old_index])
+        copied += 1
+    return copied
+
+
+def initialize_from_control_policy(model, policy_path):
+    old_model = PPO.load(policy_path, device=model.device)
+    old_action_size = old_model.action_space.shape[0]
+    new_action_size = model.action_space.shape[0]
+    old_control_mode = infer_control_mode_from_action_size(old_action_size)
+    new_control_mode = infer_control_mode_from_action_size(new_action_size)
+    if old_control_mode is None or new_control_mode is None:
+        raise ValueError(
+            f"Cannot infer control modes from action spaces "
+            f"{old_model.action_space.shape} -> {model.action_space.shape}"
+        )
+    if old_model.observation_space.shape != model.observation_space.shape:
+        raise ValueError(
+            f"{policy_path} has observation space {old_model.observation_space.shape}, "
+            f"expected {model.observation_space.shape}. Use --init-from-arm-policy "
+            "or --init-from-wheel-policy for legacy observation spaces."
+        )
+    if old_action_size > new_action_size:
+        raise ValueError(
+            f"{policy_path} has action space {old_model.action_space.shape}, "
+            f"which is wider than the new action space {model.action_space.shape}"
+        )
+
+    old_state = old_model.policy.state_dict()
+    new_state = model.policy.state_dict()
+    transferred = []
+
+    with torch.no_grad():
+        for name, old_tensor in old_state.items():
+            if name not in new_state:
+                continue
+
+            new_tensor = new_state[name]
+            if new_tensor.shape == old_tensor.shape:
+                new_tensor.copy_(old_tensor)
+                transferred.append(name)
+            elif name == "action_net.weight":
+                _copy_action_rows_by_name(
+                    new_tensor,
+                    old_tensor,
+                    new_control_mode,
+                    old_control_mode,
+                )
+                transferred.append(name)
+            elif name == "action_net.bias":
+                _copy_action_rows_by_name(
+                    new_tensor,
+                    old_tensor,
+                    new_control_mode,
+                    old_control_mode,
+                )
+                transferred.append(name)
+            elif name == "log_std":
+                _copy_action_rows_by_name(
+                    new_tensor,
+                    old_tensor,
+                    new_control_mode,
+                    old_control_mode,
+                )
                 transferred.append(name)
 
     model.policy.load_state_dict(new_state)
@@ -367,12 +706,14 @@ def learn(model, args, callback, reset_num_timesteps):
 
 
 def train(args):
+    apply_curriculum_phase(args)
     init_args = [
         name
         for name, value in (
             ("--resume-from", args.resume_from),
             ("--init-from-arm-policy", args.init_from_arm_policy),
             ("--init-from-wheel-policy", args.init_from_wheel_policy),
+            ("--init-from-control-policy", args.init_from_control_policy),
         )
         if value is not None
     ]
@@ -382,14 +723,33 @@ def train(args):
         raise SystemExit("--tries-per-category must be at least 1.")
     if args.total_tries is not None and args.total_tries < 1:
         raise SystemExit("--total-tries must be at least 1.")
-    if args.target_mode != "categories" and args.target_categories is not None:
-        raise SystemExit("--target-categories only works with --target-mode categories.")
+    if args.target_categories is not None and (
+        args.target_depths is not None
+        or args.target_heights is not None
+        or args.target_sides is not None
+    ):
+        raise SystemExit("--target-categories cannot be combined with target filters.")
+    if args.target_mode != "categories" and (
+        args.target_categories is not None
+        or args.target_depths is not None
+        or args.target_heights is not None
+        or args.target_sides is not None
+    ):
+        raise SystemExit("Target category filters only work with --target-mode categories.")
     if args.target_mode == "categories" and args.total_timesteps is None and args.total_tries is None:
         args.total_tries = selected_category_count(args) * args.tries_per_category
         print(
             f"Using one balanced target pass: {args.tries_per_category} tries x "
             f"{selected_category_count(args)} categories = {args.total_tries} tries."
         )
+    if args.curriculum_phase is not None:
+        print(f"Using curriculum phase: {args.curriculum_phase}")
+    print(
+        "Training setup\n"
+        f"  Control mode: {args.control_mode}\n"
+        f"  Target motion: {'static' if target_is_static(args) else 'moving'}\n"
+        f"  Target categories: {selected_category_count(args)} selected"
+    )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.tensorboard_log is not None:
@@ -419,6 +779,17 @@ def train(args):
             f"Created a new range/facing PPO model initialized from {args.init_from_wheel_policy}"
         )
         print(f"Transferred {len(transferred)} policy tensors from the previous wheel model.")
+        reset_num_timesteps = True
+    elif args.init_from_control_policy is not None:
+        model = create_model(args, env)
+        try:
+            transferred = initialize_from_control_policy(model, args.init_from_control_policy)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(
+            f"Created a new PPO model initialized from {args.init_from_control_policy}"
+        )
+        print(f"Transferred {len(transferred)} compatible policy tensors.")
         reset_num_timesteps = True
     elif args.resume_from is not None:
         try:
@@ -480,6 +851,24 @@ def parse_args():
         description="Train a MuJoCo wheeled punch policy with PPO."
     )
     parser.add_argument(
+        "--curriculum-phase",
+        choices=tuple(CURRICULUM_PHASES),
+        default=None,
+        help=(
+            "Apply defaults for one TODO curriculum phase. Explicit CLI arguments "
+            "override the phase defaults."
+        ),
+    )
+    parser.add_argument(
+        "--control-mode",
+        choices=CONTROL_MODES,
+        default="arm-wheels",
+        help=(
+            "Which controls PPO can command: arm, arm-wheels, arm-torso, or full. "
+            "Changing this changes the action space."
+        ),
+    )
+    parser.add_argument(
         "--total-timesteps",
         type=int,
         default=None,
@@ -493,7 +882,13 @@ def parse_args():
     parser.add_argument(
         "--static-target",
         action="store_true",
-        help="Keep the opponent head still instead of moving it during training.",
+        help="Alias for --target-motion static.",
+    )
+    parser.add_argument(
+        "--target-motion",
+        choices=("moving", "static"),
+        default="moving",
+        help="Whether the opponent head moves during training. Default: moving",
     )
     parser.add_argument(
         "--target-mode",
@@ -515,6 +910,24 @@ def parse_args():
             "Comma-separated target categories to train on. "
             "Examples: low is invalid; use names like close_low_right,far_top_left."
         ),
+    )
+    parser.add_argument(
+        "--target-depths",
+        type=parse_depth_list,
+        default=None,
+        help="Comma-separated depth buckets to train on: close,middle,far, or all.",
+    )
+    parser.add_argument(
+        "--target-heights",
+        type=parse_height_list,
+        default=None,
+        help="Comma-separated height buckets to train on: low,middle,top, or all.",
+    )
+    parser.add_argument(
+        "--target-sides",
+        type=parse_side_list,
+        default=None,
+        help="Comma-separated side buckets to train on: left,middle,right, or all.",
     )
     parser.add_argument(
         "--total-tries",
@@ -561,8 +974,8 @@ def parse_args():
         type=Path,
         default=None,
         help=(
-            "Start a new 5-action wheel policy initialized from an old 3-action "
-            "arm-only PPO policy. This is transfer learning, not a normal resume."
+            "Start a new policy initialized from a 3-action arm-only PPO policy. "
+            "This is transfer learning, not a normal resume."
         ),
     )
     parser.add_argument(
@@ -570,9 +983,18 @@ def parse_args():
         type=Path,
         default=None,
         help=(
-            "Start a new current-observation policy initialized from an older "
-            "5-action wheel PPO policy that did not yet observe punch range or facing. "
+            "Start a new policy initialized from a 5-action wheel PPO policy. "
+            "This can also upgrade older checkpoints that did not observe punch range or facing. "
             "This is transfer learning, not a normal resume."
+        ),
+    )
+    parser.add_argument(
+        "--init-from-control-policy",
+        type=Path,
+        default=None,
+        help=(
+            "Start a new policy by copying compatible weights from a current-observation "
+            "policy with fewer actions, such as arm -> arm-torso or arm-torso -> full."
         ),
     )
     parser.add_argument(
