@@ -1,6 +1,13 @@
 Think about other RL algorithms:
 SAC, TD3, PPO are the best options
 
+Limit the arm velocity
+
+Implement real sensor to the test + Humanoide must be static (add weight to wheels)
+
+Develop a test script
+
+Optimize the train (maybe add parallelization) and leave running arm + wheels
 
 Steps to train:
 
