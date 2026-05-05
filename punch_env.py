@@ -183,7 +183,7 @@ class PunchArmEnv(gym.Env):
             self.action_size += 2
         if self.control_torso:
             self.action_size += 1
-        self.observation_size = 35
+        self.observation_size = 26
         self.action_dt = self.model.opt.timestep * self.frame_skip
         self.max_command_speed = np.array([3.0, 5.0, 6.0], dtype=np.float64)
         self.action_space = spaces.Box(
@@ -251,6 +251,11 @@ class PunchArmEnv(gym.Env):
         self.end_effector_site_id = _name_id(
             self.model, mujoco.mjtObj.mjOBJ_SITE, "end_effector"
         )
+        self.vision_sensor_id = mujoco.mj_name2id(
+            self.model, mujoco.mjtObj.mjOBJ_SENSOR, "vision_target_pos"
+        )
+        if self.vision_sensor_id == -1:
+            raise RuntimeError("Sensor 'vision_target_pos' não encontrado no XML!")
         self.target_site_id = _name_id(
             self.model, mujoco.mjtObj.mjOBJ_SITE, "target_site"
         )
@@ -473,6 +478,10 @@ class PunchArmEnv(gym.Env):
             "wheel_velocity": self.data.qvel[self.wheel_qvel_adr].copy(),
             "torso_command": self.torso_command,
             "timed_out": timed_out,
+            "target": self.target_pos.copy(),
+            "hand_pos": self.end_effector_pos.copy(), # <- ADICIONA ISTO
+            "arm_joints": self.data.qpos[self.qpos_adr].copy(), # <- ADICIONA ISTO
+            "target_category": self.current_target_category,
         }
 
     def _target_contact(self):
@@ -567,17 +576,26 @@ class PunchArmEnv(gym.Env):
 
     @property
     def observation(self):
-        rel_target = (self.target_pos - self.end_effector_pos) / MAX_REACH
-        punch_range = self.punch_range_distance
-        punch_range_error = self._punch_range_error(punch_range)
+        # 1. Obter a posição de memória dos dados do sensor
+        adr = self.model.sensor_adr[self.vision_sensor_id]
+        dim = self.model.sensor_dim[self.vision_sensor_id]
+        
+        # 2. Ler os 3 valores (X, Y, Z) do sensor de visão real!
+        # Este vetor é a posição do alvo RELATIVA à cabeça do robô
+        sensor_relative_pos = self.data.sensordata[adr : adr + dim].copy()
+        
+        # Podes continuar a usar as outras variáveis como end_velocity, etc.
         end_velocity = (
             self.end_effector_pos - self.previous_end_effector_pos
         ) / max(self.action_dt, 1e-8)
+        
         qpos_norm = (self.data.qpos[self.qpos_adr] - JOINT_CENTER) / JOINT_HALF_RANGE
         command_norm = (self.commanded - JOINT_CENTER) / JOINT_HALF_RANGE
         wheel_velocity_norm = self.data.qvel[self.wheel_qvel_adr] / MAX_WHEEL_SPEED
         wheel_command_norm = self.wheel_command / MAX_WHEEL_SPEED
-
+        
+        # NOTA: O tamanho do array de observação vai mudar com isto! 
+        # Garante que ajustas o self.observation_size no __init__ se for preciso.
         return np.concatenate(
             [
                 qpos_norm,
@@ -585,18 +603,8 @@ class PunchArmEnv(gym.Env):
                 command_norm,
                 wheel_velocity_norm,
                 wheel_command_norm,
-                self.shoulder_to_target / MAX_REACH,
-                np.array(
-                    [
-                        punch_range / MAX_REACH,
-                        punch_range_error / PUNCH_RANGE_MAX_ERROR,
-                        self.facing_target_alignment,
-                    ],
-                    dtype=np.float64,
-                ),
-                self.target_pos / MAX_REACH,
+                sensor_relative_pos / MAX_REACH, # O robô agora navega apenas pela visão!
                 self.end_effector_pos / MAX_REACH,
-                rel_target,
                 0.20 * end_velocity,
                 np.array(
                     [

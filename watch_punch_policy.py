@@ -181,11 +181,11 @@ def run(args):
                 print_episode_start(reset_info)
             elif truncated:
                 print(
-                    "Episode ended without hit "
-                    f"(category {info.get('target_category', 'unknown')}, "
-                    f"episode time limit reached, best distance {info['best_distance']:.3f} m, "
-                    f"punch range {info['punch_range']:.3f} m, "
-                    f"facing {info['facing_alignment']:.2f})."
+                    f"FALHOU ({info.get('target_category', 'unknown')}):\n"
+                    f"  -> Distância final: {info['distance']:.3f} m (Melhor: {info['best_distance']:.3f} m)\n"
+                    f"  -> Altura (Z): Alvo={info['target'][2]:.3f}m | Mão={info['hand_pos'][2]:.3f}m\n"
+                    f"  -> Motores do Braço: {np.round(info['arm_joints'], 2)}\n"
+                    f"  -> Facing: {info['facing_alignment']:.2f} | Punch Range: {info['punch_range']:.3f} m\n"
                 )
                 obs, reset_info = env.reset(options=reset_options)
                 print_episode_start(reset_info)

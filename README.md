@@ -216,6 +216,12 @@ Use `python train_punch_rl.py --help` to see the full CLI.
 - `--new-model`: start a fresh PPO model instead of resuming the latest checkpoint. Default: off
 - `--tensorboard-log`: optional directory for TensorBoard logs. Default: not set
 
+### 🆕 Novas Funcionalidades (Atualizado)
+*   **Paralelização (Multiprocessing):** O treino agora suporta múltiplos ambientes em simultâneo usando `--num-envs N`. É altamente recomendado usar 24 cores (ex: `--num-envs 24`) com um `--batch-size` maior (ex: `2048`) para treinos ultra-rápidos.
+*   **Arquitetura da Rede Neural:** Podem agora controlar a profundidade e largura da rede pelo terminal. Usem `--hidden-size X` (ex: 128) e `--num-layers Y` (ex: 3).
+*   **Sensor de Visão Simulado:** O robô deixou de ter acesso às coordenadas perfeitas do simulador. O `punch_env.py` agora lê um sensor `framepos` físico do `humanoid_punch.xml`, simulando uma câmara/LiDAR real montada na cabeça do robô.
+
+
 ## Watch Arguments
 
 Use `python watch_punch_policy.py --help` to see the full CLI.

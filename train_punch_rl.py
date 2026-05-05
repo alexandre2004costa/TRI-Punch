@@ -12,6 +12,7 @@ from stable_baselines3.common.callbacks import BaseCallback, CallbackList, Check
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.monitor import Monitor
 import torch
+from stable_baselines3.common.vec_env import SubprocVecEnv, DummyVecEnv, VecMonitor
 
 from punch_env import (
     TARGET_DEPTH_BANDS,
@@ -243,20 +244,24 @@ class StopAfterTriesCallback(BaseCallback):
         return True
 
 
-def build_env(args):
-    env = PunchArmEnv(
-        episode_steps=args.episode_steps,
-        frame_skip=args.frame_skip,
-        randomize_target=True,
-        moving_target=not target_is_static(args),
-        target_mode=args.target_mode,
-        tries_per_category=args.tries_per_category,
-        shuffle_target_categories=args.shuffle_target_categories,
-        target_categories=selected_target_categories(args),
-        control_mode=args.control_mode,
-        seed=args.seed,
-    )
-    return Monitor(env)
+def make_env(args, rank=0):
+    """Fábrica de ambientes para paralelização."""
+    def _init():
+        env = PunchArmEnv(
+            episode_steps=args.episode_steps,
+            frame_skip=args.frame_skip,
+            randomize_target=True,
+            moving_target=not target_is_static(args),
+            target_mode=args.target_mode,
+            tries_per_category=args.tries_per_category,
+            shuffle_target_categories=args.shuffle_target_categories,
+            target_categories=selected_target_categories(args),
+            control_mode=args.control_mode,
+            # Sementes diferentes para cada processo não gerarem a mesma sequência
+            seed=args.seed + rank if args.seed is not None else None,
+        )
+        return env
+    return _init
 
 
 def checkpoint_step(path):
@@ -387,7 +392,9 @@ def apply_curriculum_phase(args):
 
 
 def create_model(args, env):
-    policy_kwargs = {"net_arch": [args.hidden_size, args.hidden_size]}
+    # Isto cria uma lista com a largura repetida 'num_layers' vezes. 
+    # Ex: se hidden_size=128 e num_layers=3, gera [128, 128, 128]
+    policy_kwargs = {"net_arch": [args.hidden_size] * args.num_layers}
     return PPO(
         policy="MlpPolicy",
         env=env,
@@ -755,8 +762,22 @@ def train(args):
     if args.tensorboard_log is not None:
         args.tensorboard_log.mkdir(parents=True, exist_ok=True)
 
-    env = build_env(args)
-    eval_env = build_env(args)
+    print(f"  Num Envs: {args.num_envs}")
+    
+    # Criar o ambiente de treino vetorizado
+    if args.num_envs > 1:
+        # Usa multiprocessing para N ambientes
+        env = SubprocVecEnv([make_env(args, i) for i in range(args.num_envs)])
+    else:
+        # Fallback normal se num_envs == 1
+        env = DummyVecEnv([make_env(args, 0)])
+    
+    # VecMonitor lida com o tracking de rewards e lengths para múltiplos ambientes
+    env = VecMonitor(env)
+
+    # Para a avaliação final, um único ambiente (Dummy) é geralmente preferível e suficiente
+    eval_env = DummyVecEnv([make_env(args, 0)])
+    eval_env = VecMonitor(eval_env)
 
     if args.init_from_arm_policy is not None:
         model = create_model(args, env)
@@ -1008,6 +1029,16 @@ def parse_args():
         default=None,
         help="Optional directory for TensorBoard logs.",
     )
+    parser.add_argument(
+        "--num-envs", 
+        type=int, 
+        default=4, # Podes ajustar o default consoante o número de cores do teu CPU
+        help="Number of parallel environments to run. Default: 4",
+    )
+    parser.add_argument(
+        "--num-layers", 
+        type=int, default=2, 
+        help="Number of hidden layers (depth) in the policy network.")
     return parser.parse_args()
 
 

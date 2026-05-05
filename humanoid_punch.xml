@@ -77,6 +77,7 @@
       <body name="head" pos="0 0 .19">
         <geom name="head_geom" type="sphere" size=".09" contype="0" conaffinity="0"/>
         <camera name="egocentric" pos=".09 0 0" xyaxes="0 -1 0 .1 0 1" fovy="80"/>
+        <site name="camera_lens" pos="0.09 0 0" size="0.01" rgba="0 1 0 1"/>
       </body>
 
       <body name="waist_lower" pos="-.01 0 -.26">
@@ -183,4 +184,10 @@
     <position name="joint1_position" joint="joint1" ctrlrange="-1.4835 1.0472" kp="120.0" forcelimited="true" forcerange="-180 180"/>
     <position name="joint2_position" joint="joint2" ctrlrange="-1.7453 0.8727" kp="120.0" forcelimited="true" forcerange="-140 140"/>
   </actuator>
+
+  <sensor>
+    <!-- Este sensor simula uma pipeline de Visão Computacional (Câmara RGB-D + YOLO). 
+         Ele devolve fisicamente o vetor 3D (X, Y, Z) do alvo relativo à câmara do robô -->
+    <framepos name="vision_target_pos" objtype="site" objname="target_site" reftype="site" refname="camera_lens"/>
+  </sensor>
 </mujoco>
