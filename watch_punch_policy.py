@@ -20,7 +20,8 @@ from punch_env import (
 ROOT = Path(__file__).resolve().parent
 MODELS_DIR = ROOT / "models"
 DEFAULT_POLICY = MODELS_DIR / "different_targets.zip"
-CONTROL_MODES = ("arm", "arm-wheels", "arm-torso", "full")
+CONTROL_MODE = "arm-wheels"
+FRAME_SKIP = 2
 
 
 def parse_target(text):
@@ -86,12 +87,6 @@ def selected_target_categories(args):
     )
 
 
-def target_is_static(args):
-    if args.static_target:
-        return True
-    return args.target_motion == "static"
-
-
 def print_episode_start(info):
     target = info["target"]
     print(
@@ -128,14 +123,14 @@ def run(args):
 
     env = PunchArmEnv(
         episode_steps=args.episode_steps,
-        frame_skip=args.frame_skip,
+        frame_skip=FRAME_SKIP,
         randomize_target=args.target is None,
-        moving_target=not target_is_static(args),
+        moving_target=False,
         target_mode=args.target_mode,
         tries_per_category=args.tries_per_category,
         shuffle_target_categories=args.shuffle_target_categories,
         target_categories=selected_target_categories(args),
-        control_mode=args.control_mode,
+        control_mode=CONTROL_MODE,
         seed=args.seed,
     )
     try:
@@ -153,8 +148,8 @@ def run(args):
         "  Close the viewer to stop.\n"
         "  A hit prints impact speed and contact force in the terminal.\n"
         f"  Target mode: {'manual' if args.target is not None else args.target_mode}.\n"
-        f"  Target movement: {'off' if target_is_static(args) else 'on'}.\n"
-        f"  Control mode: {args.control_mode}.\n"
+        "  Target movement: off.\n"
+        "  Robot controls: arm + wheels.\n"
         f"  Playback slowdown: {args.slowdown:.2f}x.\n"
     )
     print_episode_start(reset_info)
@@ -197,28 +192,12 @@ def run(args):
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Replay a trained PPO punch policy.")
+    parser = argparse.ArgumentParser(
+        description="Replay the static arm+wheels PPO punch policy."
+    )
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
-    parser.add_argument(
-        "--control-mode",
-        choices=CONTROL_MODES,
-        default="arm-wheels",
-        help="Control mode used when the policy was trained. Default: arm-wheels",
-    )
     parser.add_argument("--episode-steps", type=int, default=35)
-    parser.add_argument("--frame-skip", type=int, default=2)
     parser.add_argument("--seed", type=int, default=11)
-    parser.add_argument(
-        "--static-target",
-        action="store_true",
-        help="Alias for --target-motion static.",
-    )
-    parser.add_argument(
-        "--target-motion",
-        choices=("moving", "static"),
-        default="moving",
-        help="Whether the opponent head moves during replay. Default: moving",
-    )
     parser.add_argument(
         "--slowdown",
         type=float,

@@ -82,15 +82,16 @@
 
       <body name="waist_lower" pos="-.01 0 -.26">
         <geom name="waist_lower_geom" fromto="0 -.06 0 0 .06 0" size=".06"/>
-        <joint name="abdomen_z" pos="0 0 .065" axis="0 0 1" range="-0.7854 0.7854" damping="5" stiffness="20"/>
-        <joint name="abdomen_y" pos="0 0 .065" axis="0 1 0" range="-1.3090 0.5236" damping="5" stiffness="10"/>
+          <joint name="abdomen_z" pos="0 0 .065" axis="0 0 1" range="-1e-6 1e-6" damping="5" stiffness="20"/>
+          <joint name="abdomen_y" pos="0 0 .065" axis="0 1 0" range="-1e-6 1e-6" damping="5" stiffness="10"/>
 
-        <body name="pelvis" pos="0 0 -.165">
-          <joint name="abdomen_x" pos="0 0 .1" axis="1 0 0" range="-0.6109 0.6109" damping="5" stiffness="10"/>
+          <body name="pelvis" pos="0 0 -.165">
+            <joint name="abdomen_x" pos="0 0 .1" axis="1 0 0" range="-1e-6 1e-6" damping="5" stiffness="10"/>
           <geom name="butt" fromto="-.02 -.07 0 -.02 .07 0" size=".09"/>
           <geom name="pelvis_to_base" type="cylinder" fromto="0 0 0 0 0 -0.5" size="0.04" material="strut_mat" contype="0" conaffinity="0"/>
 
           <body name="base_link" pos="0 0 -0.5">
+            <inertial pos="0 0 -0.15" mass="300.0" diaginertia="0.5 0.5 0.5"/>
             <geom name="chassis" type="box" size="0.2 0.15 0.1" pos="0 0 -0.1" material="chassis_mat" contype="4" conaffinity="4" condim="3"/>
 
             <body name="wheel_left" pos="0 0.2 -0.15">
@@ -171,10 +172,6 @@
   <actuator>
     <velocity name="wheel_left_vel" joint="wheel_left_joint" kv="10" ctrlrange="-10 10"/>
     <velocity name="wheel_right_vel" joint="wheel_right_joint" kv="10" ctrlrange="-10 10"/>
-
-    <position name="hold_abdomen_z" joint="abdomen_z" ctrlrange="-0.7854 0.7854" kp="180"/>
-    <position name="hold_abdomen_y" joint="abdomen_y" ctrlrange="-1.3090 0.5236" kp="180"/>
-    <position name="hold_abdomen_x" joint="abdomen_x" ctrlrange="-0.6109 0.6109" kp="180"/>
 
     <position name="hold_shoulder1_left" joint="shoulder1_left" ctrlrange="-1.4835 1.0472" kp="180"/>
     <position name="hold_shoulder2_left" joint="shoulder2_left" ctrlrange="-1.4835 1.0472" kp="180"/>
