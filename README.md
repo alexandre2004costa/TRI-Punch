@@ -15,6 +15,7 @@ The current training setup is intentionally simple:
 - `punch_env.py`: Gymnasium environment, target sampling, observations, reward logic, and contact hit detection.
 - `train_punch_rl.py`: simplified PPO training entry point for the static arm+wheels policy.
 - `watch_punch_policy.py`: replay a trained policy in the MuJoCo viewer using the same static arm+wheels setup.
+- `test_punch_policy.py`: headless evaluation script that runs many episodes per target category and reports aggregate metrics.
 - `main.py`: manual inspection mode for the model.
 - `models/`: saved PPO policies and checkpoints.
 
@@ -139,6 +140,29 @@ python watch_punch_policy.py --target 0.42,0.0,0.18
 ```
 
 The watch script uses the same important environment choices as training: arm+wheels control, static target, 35 episode steps by default, and fixed frame skip.
+
+## Test
+
+Evaluate a policy headlessly across all target categories and print aggregate metrics:
+
+```bash
+python test_punch_policy.py
+```
+
+Run more episodes per category and save full results to JSON:
+
+```bash
+python test_punch_policy.py --policy best_models/different_targets_3.zip --episodes-per-category 50 --output reports/eval.json
+```
+
+Restrict the test to a subset of buckets or specific categories:
+
+```bash
+python test_punch_policy.py --target-depths close,middle --target-heights middle
+python test_punch_policy.py --target-categories close_low_right,far_top_left --episodes-per-category 30
+```
+
+The script prints a per-category and overall table with: hit rate, mean reward, closest hand-to-face distance, peak wind-up speed, facing alignment, punch-range error, and impact speed/force on successful hits. Use `--stochastic` to sample actions instead of taking the deterministic mean, `--verbose` for one line per episode, and `--dump-episodes` to include every episode record in the JSON output.
 
 ## Train Arguments
 
