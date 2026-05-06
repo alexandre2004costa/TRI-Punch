@@ -218,9 +218,11 @@ class PunchArmEnv(gym.Env):
             ],
             dtype=np.int32,
         )
-        self.torso_actuator_id = _name_id(
-            self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "hold_abdomen_z"
-        )
+        self.torso_actuator_id = None
+        if self.control_torso:
+            self.torso_actuator_id = _name_id(
+                self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "hold_abdomen_z"
+            )
         self.arm_joint_ids = np.array(
             [
                 _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "shoulder_yaw"),
@@ -306,7 +308,8 @@ class PunchArmEnv(gym.Env):
         self.data.qvel[:] = 0.0
         self.data.ctrl[self.arm_actuator_ids] = self.commanded
         self.data.ctrl[self.wheel_actuator_ids] = self.wheel_command
-        self.data.ctrl[self.torso_actuator_id] = self.torso_command
+        if self.torso_actuator_id is not None:
+            self.data.ctrl[self.torso_actuator_id] = self.torso_command
 
         if target is None:
             target = self._sample_target() if self.randomize_target else None
@@ -363,7 +366,8 @@ class PunchArmEnv(gym.Env):
         self.torso_command = float(np.clip(self.torso_command, TORSO_LOW, TORSO_HIGH))
         self.data.ctrl[self.arm_actuator_ids] = self.commanded
         self.data.ctrl[self.wheel_actuator_ids] = self.wheel_command
-        self.data.ctrl[self.torso_actuator_id] = self.torso_command
+        if self.torso_actuator_id is not None:
+            self.data.ctrl[self.torso_actuator_id] = self.torso_command
 
         contact_hit = False
         contact_force = 0.0
