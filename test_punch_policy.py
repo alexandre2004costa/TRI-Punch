@@ -106,6 +106,8 @@ def run_episode(env, model, deterministic):
         "punch_range": float(info.get("punch_range", 0.0)),
         "punch_range_error": float(info.get("punch_range_error", 0.0)),
         "facing_alignment": float(info.get("facing_alignment", 0.0)),
+        "max_arm_qvel": float(info.get("max_arm_qvel", 0.0)),
+        "max_arm_torque": float(info.get("max_arm_torque", 0.0)),
     }
 
 
@@ -132,6 +134,8 @@ def aggregate(records):
     facing = [r["facing_alignment"] for r in records]
     range_errors = [r["punch_range_error"] for r in records]
     max_forces_all = [r["max_contact_force"] for r in records]
+    peak_qvels = [r["max_arm_qvel"] for r in records]
+    peak_torques = [r["max_arm_torque"] for r in records]
 
     hits = [r for r in records if r["hit"]]
     hit_speeds = [r["impact_speed"] for r in hits]
@@ -149,6 +153,8 @@ def aggregate(records):
         "facing_alignment": _stats(facing),
         "punch_range_error": _stats(range_errors),
         "max_contact_force": _stats(max_forces_all),
+        "max_arm_qvel": _stats(peak_qvels),
+        "max_arm_torque": _stats(peak_torques),
         "impact_speed_on_hit": _stats(hit_speeds),
         "impact_force_on_hit": _stats(hit_forces),
         "steps_to_hit": _stats(steps_to_hit),
@@ -168,7 +174,8 @@ def print_summary(per_category, overall, label):
     header = (
         f"{'Category':<26} {'N':>4} {'Hit%':>6} "
         f"{'Reward':>9} {'BestD':>7} {'Wind':>6} "
-        f"{'Face':>6} {'RErr':>6} {'ImpV':>6} {'ImpF':>7}"
+        f"{'Face':>6} {'RErr':>6} {'ImpV':>6} {'ImpF':>7} "
+        f"{'Vmax':>6} {'Tmax':>7}"
     )
     print(header)
     print("-" * len(header))
@@ -186,7 +193,9 @@ def print_summary(per_category, overall, label):
             f"{_fmt_num(agg['facing_alignment']['mean'], 6, 2)} "
             f"{_fmt_num(agg['punch_range_error']['mean'], 6, 3)} "
             f"{_fmt_num(agg['impact_speed_on_hit']['mean'], 6, 2)} "
-            f"{_fmt_num(agg['impact_force_on_hit']['mean'], 7, 1)}"
+            f"{_fmt_num(agg['impact_force_on_hit']['mean'], 7, 1)} "
+            f"{_fmt_num(agg['max_arm_qvel']['mean'], 6, 2)} "
+            f"{_fmt_num(agg['max_arm_torque']['mean'], 7, 1)}"
         )
         print(line)
 
@@ -201,13 +210,16 @@ def print_summary(per_category, overall, label):
         f"{_fmt_num(overall['facing_alignment']['mean'], 6, 2)} "
         f"{_fmt_num(overall['punch_range_error']['mean'], 6, 3)} "
         f"{_fmt_num(overall['impact_speed_on_hit']['mean'], 6, 2)} "
-        f"{_fmt_num(overall['impact_force_on_hit']['mean'], 7, 1)}"
+        f"{_fmt_num(overall['impact_force_on_hit']['mean'], 7, 1)} "
+        f"{_fmt_num(overall['max_arm_qvel']['mean'], 6, 2)} "
+        f"{_fmt_num(overall['max_arm_torque']['mean'], 7, 1)}"
     )
     print(line)
     print(
         "\nLegend: BestD=closest hand-to-face distance (m), Wind=peak wind-up speed (m/s), "
         "Face=avg facing alignment in [-1,1], RErr=punch-range error from ideal (m), "
-        "ImpV=impact speed on hit (m/s), ImpF=impact normal force on hit (N)."
+        "ImpV=impact speed on hit (m/s), ImpF=impact normal force on hit (N), "
+        "Vmax=peak arm joint velocity (rad/s), Tmax=peak arm actuator torque (N·m)."
     )
 
 

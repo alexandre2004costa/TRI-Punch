@@ -21,6 +21,12 @@ JOINT_HALF_RANGE = 0.5 * (JOINT_HIGH - JOINT_LOW)
 MAX_WHEEL_SPEED = 10.0
 MAX_TORSO_SPEED = 2.0
 
+ARM_QVEL_SAFETY_LIMIT = np.array([4.0, 7.0, 8.0], dtype=np.float64)
+ARM_TORQUE_SAFE_FRACTION = 0.8
+ACTION_RATE_PENALTY_COEF = 0.03
+QVEL_SAFETY_PENALTY_COEF = 0.05
+TORQUE_SAFETY_PENALTY_COEF = 3e-4
+
 MAX_REACH = 0.76
 PUNCH_RANGE_IDEAL = 0.46
 PUNCH_RANGE_TOLERANCE = 0.04
@@ -211,6 +217,11 @@ class PunchArmEnv(gym.Env):
             ],
             dtype=np.int32,
         )
+        self.arm_actuator_force_limit = (
+            self.model.actuator_forcerange[self.arm_actuator_ids, 1]
+            .copy()
+            .astype(np.float64)
+        )
         self.wheel_actuator_ids = np.array(
             [
                 _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "wheel_left_vel"),
@@ -281,9 +292,12 @@ class PunchArmEnv(gym.Env):
         self.wheel_command = WHEEL_STOP.copy()
         self.torso_command = TORSO_CENTER
         self.previous_end_effector_pos = np.zeros(3, dtype=np.float64)
+        self.previous_action = np.zeros(self.action_size, dtype=np.float64)
         self.steps = 0
         self.max_windup_speed = 0.0
         self.max_contact_force = 0.0
+        self.max_arm_qvel = 0.0
+        self.max_arm_torque = 0.0
         self.best_distance = float("inf")
         self.target_velocity = np.zeros(3, dtype=np.float64)
         self.current_target_category = "manual"
@@ -322,6 +336,9 @@ class PunchArmEnv(gym.Env):
         self.steps = 0
         self.max_windup_speed = 0.0
         self.max_contact_force = 0.0
+        self.max_arm_qvel = 0.0
+        self.max_arm_torque = 0.0
+        self.previous_action = np.zeros(self.action_size, dtype=np.float64)
         self.previous_end_effector_pos = self.end_effector_pos.copy()
         self.best_distance = self.distance_to_target
         return self.observation, self._info(
@@ -419,6 +436,21 @@ class PunchArmEnv(gym.Env):
         arm_qvel = self.data.qvel[self.qvel_adr]
         reward -= 0.001 * float(np.dot(arm_qvel, arm_qvel))
 
+        action_delta = action - self.previous_action
+        reward -= ACTION_RATE_PENALTY_COEF * float(np.dot(action_delta, action_delta))
+
+        arm_qvel_abs = np.abs(arm_qvel)
+        arm_torque = self.data.actuator_force[self.arm_actuator_ids]
+        arm_torque_abs = np.abs(arm_torque)
+        self.max_arm_qvel = max(self.max_arm_qvel, float(arm_qvel_abs.max()))
+        self.max_arm_torque = max(self.max_arm_torque, float(arm_torque_abs.max()))
+
+        qvel_excess = np.maximum(arm_qvel_abs - ARM_QVEL_SAFETY_LIMIT, 0.0)
+        torque_safe_threshold = ARM_TORQUE_SAFE_FRACTION * self.arm_actuator_force_limit
+        torque_excess = np.maximum(arm_torque_abs - torque_safe_threshold, 0.0)
+        reward -= QVEL_SAFETY_PENALTY_COEF * float(np.dot(qvel_excess, qvel_excess))
+        reward -= TORQUE_SAFETY_PENALTY_COEF * float(np.dot(torque_excess, torque_excess))
+
         self.max_contact_force = max(self.max_contact_force, contact_force)
 
         hit = contact_hit
@@ -436,6 +468,7 @@ class PunchArmEnv(gym.Env):
 
         self.best_distance = min(self.best_distance, distance)
         self.previous_end_effector_pos = end_pos
+        self.previous_action = action.copy()
 
         info = self._info(
             distance=distance,
@@ -445,6 +478,13 @@ class PunchArmEnv(gym.Env):
             windup_speed=self.max_windup_speed,
             timed_out=timed_out,
         )
+        info["action_delta_norm"] = float(np.linalg.norm(action_delta))
+        info["arm_qvel_step"] = arm_qvel.copy()
+        info["arm_qvel_max_step"] = float(arm_qvel_abs.max())
+        info["arm_qvel_excess_step"] = float(np.linalg.norm(qvel_excess))
+        info["arm_torque_step"] = arm_torque.copy()
+        info["arm_torque_max_step"] = float(arm_torque_abs.max())
+        info["arm_torque_excess_step"] = float(np.linalg.norm(torque_excess))
         return self.observation, reward, terminated, truncated, info
 
     def _info(
@@ -486,6 +526,11 @@ class PunchArmEnv(gym.Env):
             "hand_pos": self.end_effector_pos.copy(), # <- ADICIONA ISTO
             "arm_joints": self.data.qpos[self.qpos_adr].copy(), # <- ADICIONA ISTO
             "target_category": self.current_target_category,
+            "max_arm_qvel": self.max_arm_qvel,
+            "max_arm_torque": self.max_arm_torque,
+            "arm_qvel_safety_limit": ARM_QVEL_SAFETY_LIMIT.copy(),
+            "arm_torque_safety_limit": ARM_TORQUE_SAFE_FRACTION
+            * self.arm_actuator_force_limit.copy(),
         }
 
     def _target_contact(self):

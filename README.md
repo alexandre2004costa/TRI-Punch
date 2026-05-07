@@ -192,7 +192,6 @@ Use `python train_punch_rl.py --help` for the full CLI.
 
 Removed training options:
 - `--control-mode`: training is fixed to arm+wheels.
-- `--target-motion` and `--static-target`: training is fixed to static targets.
 - `--frame-skip`: fixed internally.
 - curriculum and transfer flags: removed to keep the training script easier to follow.
 
@@ -224,3 +223,4 @@ Removed watch options:
 - `punch_range` is the shoulder-to-face distance used for range shaping.
 - `facing_alignment` is the horizontal dot product between torso forward direction and target direction.
 - Target categories combine distance, height, and side buckets, for example `close_low_right`, `middle_top_left`, and `far_middle_middle`.
+- The reward includes three real-robot safety terms: a quadratic action-rate penalty for smoothness, a deadband penalty when arm joint velocity exceeds `ARM_QVEL_SAFETY_LIMIT = [4.0, 7.0, 8.0]` rad/s, and a deadband penalty when actuator torque exceeds 80% of the XML `forcerange`. Peak joint velocity and torque per episode are surfaced in `info` as `max_arm_qvel` / `max_arm_torque` and reported by `test_punch_policy.py` as the `Vmax` / `Tmax` columns. Tune via the `ACTION_RATE_PENALTY_COEF`, `QVEL_SAFETY_PENALTY_COEF`, and `TORQUE_SAFETY_PENALTY_COEF` constants in `punch_env.py`.
