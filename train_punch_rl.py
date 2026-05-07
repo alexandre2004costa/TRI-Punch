@@ -175,7 +175,7 @@ def make_env(args, rank=0):
             episode_steps=args.episode_steps,
             frame_skip=FRAME_SKIP,
             randomize_target=True,
-            moving_target=False,
+            target_speed_factor=args.target_speed_factor,
             target_mode=args.target_mode,
             tries_per_category=args.tries_per_category,
             shuffle_target_categories=args.shuffle_target_categories,
@@ -471,6 +471,13 @@ def parse_args():
         help="Keep category tries in deterministic order.",
     )
     parser.set_defaults(shuffle_target_categories=True)
+    parser.add_argument(
+        "--target-speed-factor",
+        type=float,
+        default=0.0,
+        help="Speed multiplier for moving targets. 0 keeps the target static; "
+        "1.0 uses the default speed range; larger values move it faster. Default: 0.0",
+    )
 
     parser.add_argument("--hidden-size", type=int, default=64)
     parser.add_argument("--num-layers", type=int, default=2)

@@ -233,12 +233,18 @@ def run(args):
 
     categories = selected_target_categories(args)
     total_episodes = len(categories) * args.episodes_per_category
+    motion = (
+        "static target"
+        if args.target_speed_factor <= 0
+        else f"moving target (speed factor {args.target_speed_factor:.2f})"
+    )
     print(
         f"Testing policy: {args.policy}\n"
         f"  Categories: {len(categories)} "
         f"(x {args.episodes_per_category} episodes each = {total_episodes} total)\n"
         f"  Episode steps: {args.episode_steps}\n"
         f"  Deterministic: {args.deterministic}\n"
+        f"  Target motion: {motion}\n"
         f"  Seed: {args.seed}\n"
     )
 
@@ -246,7 +252,7 @@ def run(args):
         episode_steps=args.episode_steps,
         frame_skip=FRAME_SKIP,
         randomize_target=True,
-        moving_target=False,
+        target_speed_factor=args.target_speed_factor,
         target_mode="categories",
         tries_per_category=args.episodes_per_category,
         shuffle_target_categories=False,
@@ -377,6 +383,13 @@ def parse_args():
         "--verbose",
         action="store_true",
         help="Print one line per episode instead of a periodic progress update.",
+    )
+    parser.add_argument(
+        "--target-speed-factor",
+        type=float,
+        default=0.0,
+        help="Speed multiplier for moving targets. 0 keeps the target static; "
+        "1.0 uses the default speed range; larger values move it faster. Default: 0.0",
     )
     return parser.parse_args()
 

@@ -125,7 +125,7 @@ def run(args):
         episode_steps=args.episode_steps,
         frame_skip=FRAME_SKIP,
         randomize_target=args.target is None,
-        moving_target=False,
+        target_speed_factor=args.target_speed_factor,
         target_mode=args.target_mode,
         tries_per_category=args.tries_per_category,
         shuffle_target_categories=args.shuffle_target_categories,
@@ -148,7 +148,7 @@ def run(args):
         "  Close the viewer to stop.\n"
         "  A hit prints impact speed and contact force in the terminal.\n"
         f"  Target mode: {'manual' if args.target is not None else args.target_mode}.\n"
-        "  Target movement: off.\n"
+        f"  Target movement: {'off' if args.target_speed_factor <= 0 else f'speed factor {args.target_speed_factor:.2f}'}.\n"
         "  Robot controls: arm + wheels.\n"
         f"  Playback slowdown: {args.slowdown:.2f}x.\n"
     )
@@ -253,6 +253,13 @@ def parse_args():
         help="Keep category replay order deterministic.",
     )
     parser.set_defaults(shuffle_target_categories=True)
+    parser.add_argument(
+        "--target-speed-factor",
+        type=float,
+        default=0.0,
+        help="Speed multiplier for moving targets. 0 keeps the target static; "
+        "1.0 uses the default speed range; larger values move it faster. Default: 0.0",
+    )
     return parser.parse_args()
 
 

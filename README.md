@@ -5,7 +5,7 @@ This project trains and replays a PPO punching policy for the wheeled humanoid i
 The current training setup is intentionally simple:
 - the robot is always the humanoid with the punch arm plus two wheels,
 - PPO always controls the arm and wheels,
-- the opponent face target is always static,
+- the opponent face target is static by default but can move via `--target-speed-factor`,
 - the MuJoCo frame skip is fixed in the scripts instead of exposed as a CLI option,
 - target placement can still vary through categories, bucket filters, or legacy sampling.
 
@@ -139,7 +139,7 @@ Replay against one fixed face target:
 python watch_punch_policy.py --target 0.42,0.0,0.18
 ```
 
-The watch script uses the same important environment choices as training: arm+wheels control, static target, 35 episode steps by default, and fixed frame skip.
+The watch script uses the same important environment choices as training: arm+wheels control, target motion controlled by `--target-speed-factor` (off by default), 35 episode steps by default, and fixed frame skip.
 
 ## Test
 
@@ -162,7 +162,7 @@ python test_punch_policy.py --target-depths close,middle --target-heights middle
 python test_punch_policy.py --target-categories close_low_right,far_top_left --episodes-per-category 30
 ```
 
-The script prints a per-category and overall table with: hit rate, mean reward, closest hand-to-face distance, peak wind-up speed, facing alignment, punch-range error, and impact speed/force on successful hits. Use `--stochastic` to sample actions instead of taking the deterministic mean, `--verbose` for one line per episode, and `--dump-episodes` to include every episode record in the JSON output.
+The script prints a per-category and overall table with: hit rate, mean reward, closest hand-to-face distance, peak wind-up speed, facing alignment, punch-range error, and impact speed/force on successful hits. Use `--stochastic` to sample actions instead of taking the deterministic mean, `--verbose` for one line per episode, and `--dump-episodes` to include every episode record in the JSON output. Pass `--target-speed-factor 1.0` (or higher) to evaluate against moving targets; `0` keeps them static.
 
 ## Train Arguments
 
@@ -176,6 +176,7 @@ Use `python train_punch_rl.py --help` for the full CLI.
 - `--target-depths`: depth buckets: `close`, `middle`, `far`, or `all`.
 - `--target-heights`: height buckets: `low`, `middle`, `top`, or `all`.
 - `--target-sides`: side buckets: `left`, `middle`, `right`, or `all`.
+- `--target-speed-factor`: speed multiplier for moving targets. `0` keeps the target static; `1.0` uses the default speed range; larger values move it faster. Default: `0.0`.
 - `--total-tries`: stop after a fixed number of completed episodes.
 - `--no-shuffle-target-categories`: keep target category order deterministic.
 - `--num-envs`: number of parallel environments. Default: `4`.
@@ -207,12 +208,27 @@ Use `python watch_punch_policy.py --help` for the full CLI.
 - `--target-mode`: `categories` or `legacy`. Default: `categories`.
 - `--tries-per-category`: replay episodes per category before cycling. Default: `1`.
 - `--target-categories`, `--target-depths`, `--target-heights`, `--target-sides`: choose the same target buckets used for training.
+- `--target-speed-factor`: speed multiplier for moving targets during replay. `0` keeps the target static; `1.0` uses the default speed range; larger values move it faster. Default: `0.0`.
 - `--no-shuffle-target-categories`: keep replay order deterministic.
 
 Removed watch options:
 - `--control-mode`: replay is fixed to arm+wheels.
-- `--target-motion` and `--static-target`: replay is fixed to static targets.
 - `--frame-skip`: fixed internally to match training.
+
+## Test Arguments
+
+Use `python test_punch_policy.py --help` for the full CLI.
+
+- `--policy`: PPO model to evaluate. Default: `models/different_targets.zip`.
+- `--episodes-per-category`: evaluation episodes per target category. Default: `20`.
+- `--episode-steps`: hard maximum episode length. Default: `35`.
+- `--seed`: evaluation seed. Default: `11`.
+- `--stochastic`: sample actions stochastically instead of deterministically.
+- `--target-categories`, `--target-depths`, `--target-heights`, `--target-sides`: choose the same target buckets used for training.
+- `--target-speed-factor`: speed multiplier for moving targets during evaluation. `0` keeps the target static; `1.0` uses the default speed range; larger values move it faster. Default: `0.0`.
+- `--output`: optional path to save aggregated results as JSON.
+- `--dump-episodes`: include per-episode records in the JSON output.
+- `--verbose`: print one line per episode instead of a periodic progress update.
 
 ## Notes
 

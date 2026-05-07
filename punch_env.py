@@ -160,6 +160,7 @@ class PunchArmEnv(gym.Env):
         frame_skip=2,
         randomize_target=True,
         moving_target=False,
+        target_speed_factor=0.0,
         target_mode="legacy",
         tries_per_category=3,
         shuffle_target_categories=True,
@@ -172,7 +173,10 @@ class PunchArmEnv(gym.Env):
         self.episode_steps = episode_steps
         self.frame_skip = frame_skip
         self.randomize_target = randomize_target
-        self.moving_target = moving_target
+        if moving_target and target_speed_factor <= 0.0:
+            target_speed_factor = 1.0
+        self.target_speed_factor = max(0.0, float(target_speed_factor))
+        self.moving_target = self.target_speed_factor > 0.0
         self.target_mode = target_mode
         self.tries_per_category = max(1, int(tries_per_category))
         self.shuffle_target_categories = shuffle_target_categories
@@ -783,7 +787,7 @@ class PunchArmEnv(gym.Env):
                 0.0,
             ],
             dtype=np.float64,
-        )
+        ) * self.target_speed_factor
 
     def _move_target(self, dt):
         if not self.moving_target:
