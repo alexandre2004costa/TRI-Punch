@@ -1,10 +1,8 @@
 Think about other RL algorithms:
 SAC, TD3, PPO are the best options
 
-Limit the arm velocity
+Rotation of torzo
 
-Implement real sensor to the test + Humanoide must be static (add weight to wheels)
+Multiple punches instead of just one
 
-Develop a test script
-
-Optimize the train (maybe add parallelization) and leave running arm + wheels
+Rafa please check if we are using the eye in the test and watch scripts

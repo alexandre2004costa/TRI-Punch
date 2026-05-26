@@ -18,6 +18,7 @@ description.
 | [different_targets_backslap](different_targets_backslap.zip) | 2026-04-30 | ? | ? | Backslap variant: same per-area setup but the policy learned a backhand strike. Kept as a stylistic comparison. (Backfilled from commit `2ac734f`.) |
 | [different_targets_3](different_targets_3.zip) | 2026-05-06 | ~200k tries | ? | First model trained with the simplified post-restructure script. 200,000 tries, all categories, no smoothness penalties. (Backfilled from commit `8991cd9`.) |
 | [different_targets_4](different_targets_4.zip) | 2026-05-07 | ~50k tries | ? | First model with the real-robot safety / smoothness terms (action-rate, joint-velocity deadband, torque deadband). 50,000 tries. (Backfilled from commit `6adc593`.) |
+| [df3](df3.zip) · [meta](df3.json) | 2026-05-26 | 725k | 158.80 ± 80.54 | 16envs 27000tries on moving 1.1x targets |
 <!-- END MODEL TABLE -->
 
 ## How to add a new entry

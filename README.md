@@ -232,6 +232,23 @@ Use `python test_punch_policy.py --help` for the full CLI.
 - `--dump-episodes`: include per-episode records in the JSON output.
 - `--verbose`: print one line per episode instead of a periodic progress update.
 
+## Replaying / evaluating a model in its training conditions
+
+Because `train_punch_rl.py` writes a `<output>.json` sidecar next to every saved model with the full training args, both `watch_punch_policy.py` and `test_punch_policy.py` accept `--from-sidecar` to reproduce those env conditions automatically:
+
+```bash
+python watch_punch_policy.py --from-sidecar models/different_targets.json
+python test_punch_policy.py --from-sidecar models/different_targets.json
+```
+
+The flag accepts either the `.json` sidecar or the `.zip` next to it. When set, the script auto-fills env-shaping args (`--episode-steps`, `--target-mode`, `--target-categories`, `--target-depths/-heights/-sides`, `--target-speed-factor`, target-category shuffling) and resolves `--policy` to the model the sidecar describes. Any explicit CLI flag still takes precedence, so you can replay the trained config but, say, with a moving target for stress-testing:
+
+```bash
+python watch_punch_policy.py --from-sidecar models/different_targets.json --target-speed-factor 1.0
+```
+
+Replay-only knobs (`--slowdown`, `--seed`, `--tries-per-category`, `--episodes-per-category`, `--output`, `--verbose`, `--stochastic`) are never overwritten by the sidecar.
+
 ## Promoting a model to `best_models/`
 
 `train_punch_rl.py` writes a `<output>.json` sidecar next to every final saved model, capturing the full CLI args, total trained timesteps, git commit, and final eval metrics. To keep a checkpoint as a project milestone, copy it into `best_models/` with the promotion script:

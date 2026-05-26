@@ -16,6 +16,7 @@ from punch_env import (
     filter_target_category_names,
     target_category_names,
 )
+import sidecar as sidecar_utils
 
 
 ROOT = Path(__file__).resolve().parent
@@ -324,11 +325,21 @@ def _json_default(value):
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
-def parse_args():
+def build_parser():
     parser = argparse.ArgumentParser(
         description="Headless evaluation of a PPO punch policy across target categories."
     )
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
+    parser.add_argument(
+        "--from-sidecar",
+        type=Path,
+        default=None,
+        help=(
+            "Load env-shaping args from a training metadata sidecar so evaluation matches "
+            "training conditions. Accepts the .json sidecar or the .zip model next to it. "
+            "Explicit CLI flags still take precedence."
+        ),
+    )
     parser.add_argument(
         "--episodes-per-category",
         type=int,
@@ -391,7 +402,24 @@ def parse_args():
         help="Speed multiplier for moving targets. 0 keeps the target static; "
         "1.0 uses the default speed range; larger values move it faster. Default: 0.0",
     )
-    return parser.parse_args()
+    return parser
+
+
+def parse_args():
+    parser = build_parser()
+    args = parser.parse_args()
+
+    if args.from_sidecar is not None:
+        sidecar_path = sidecar_utils.resolve_sidecar_path(args.from_sidecar)
+        sidecar = sidecar_utils.load_sidecar(sidecar_path)
+        applied = sidecar_utils.apply_to_args(args, sidecar, parser)
+        sidecar_utils.print_applied(sidecar_path, applied)
+
+        if args.policy == parser.get_default("policy"):
+            args.policy = sidecar_utils.policy_from_sidecar(sidecar_path)
+            print(f"  policy = {args.policy}")
+
+    return args
 
 
 if __name__ == "__main__":
