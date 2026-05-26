@@ -181,6 +181,9 @@ class PunchArmEnv(gym.Env):
         self.tries_per_category = max(1, int(tries_per_category))
         self.shuffle_target_categories = shuffle_target_categories
         self.target_categories = self._resolve_target_categories(target_categories)
+        self.selection_x_range, self.selection_y_range = (
+            self._selection_motion_bounds()
+        )
         self.control_mode = self._normalize_control_mode(control_mode)
         self.control_wheels = self.control_mode in ("arm-wheels", "full")
         self.control_torso = self.control_mode in ("arm-torso", "full")
@@ -683,6 +686,15 @@ class PunchArmEnv(gym.Env):
             categories.append(TARGET_CATEGORIES_BY_NAME[name])
         return categories
 
+    def _selection_motion_bounds(self):
+        if not self.target_categories:
+            return MOVING_TARGET_X_RANGE, MOVING_TARGET_Y_RANGE
+        x_lo = min(category["x"][0] for category in self.target_categories)
+        x_hi = max(category["x"][1] for category in self.target_categories)
+        y_lo = min(category["y"][0] for category in self.target_categories)
+        y_hi = max(category["y"][1] for category in self.target_categories)
+        return (x_lo, x_hi), (y_lo, y_hi)
+
     def _normalize_control_mode(self, control_mode):
         control_mode = str(control_mode).replace("_", "-")
         valid_modes = ("arm", "arm-wheels", "arm-torso", "full")
@@ -800,8 +812,8 @@ class PunchArmEnv(gym.Env):
             motion_bounds = ((0, MOVING_TARGET_X_RANGE), (1, MOVING_TARGET_Y_RANGE))
         else:
             motion_bounds = (
-                (0, self.current_target_category_def["x"]),
-                (1, self.current_target_category_def["y"]),
+                (0, self.selection_x_range),
+                (1, self.selection_y_range),
             )
 
         for axis, bounds in motion_bounds:

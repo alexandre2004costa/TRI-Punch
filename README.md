@@ -17,7 +17,9 @@ The current training setup is intentionally simple:
 - `watch_punch_policy.py`: replay a trained policy in the MuJoCo viewer using the same static arm+wheels setup.
 - `test_punch_policy.py`: headless evaluation script that runs many episodes per target category and reports aggregate metrics.
 - `main.py`: manual inspection mode for the model.
-- `models/`: saved PPO policies and checkpoints.
+- `models/`: saved PPO policies and checkpoints (gitignored — local training output only).
+- `best_models/`: curated checkpoints that represent meaningful project milestones, each with a `.json` sidecar and an indexed row in `best_models/README.md`.
+- `scripts/promote_model.py`: copy a checkpoint from `models/` into `best_models/` and add it to the index.
 
 ## Setup
 
@@ -230,6 +232,18 @@ Use `python test_punch_policy.py --help` for the full CLI.
 - `--dump-episodes`: include per-episode records in the JSON output.
 - `--verbose`: print one line per episode instead of a periodic progress update.
 
+## Promoting a model to `best_models/`
+
+`train_punch_rl.py` writes a `<output>.json` sidecar next to every final saved model, capturing the full CLI args, total trained timesteps, git commit, and final eval metrics. To keep a checkpoint as a project milestone, copy it into `best_models/` with the promotion script:
+
+```bash
+python scripts/promote_model.py models/different_targets.zip \
+    --name different_targets_5 \
+    --description "One line: what this model represents in the project."
+```
+
+This copies the `.zip` and `.json` into `best_models/` and appends a row to `best_models/README.md`. See that file for the full model index and the table of existing entries.
+
 ## Notes
 
 - The policy action space is 5 values: 3 arm commands and 2 wheel velocity commands.
@@ -240,3 +254,4 @@ Use `python test_punch_policy.py --help` for the full CLI.
 - `facing_alignment` is the horizontal dot product between torso forward direction and target direction.
 - Target categories combine distance, height, and side buckets, for example `close_low_right`, `middle_top_left`, and `far_middle_middle`.
 - The reward includes three real-robot safety terms: a quadratic action-rate penalty for smoothness, a deadband penalty when arm joint velocity exceeds `ARM_QVEL_SAFETY_LIMIT = [4.0, 7.0, 8.0]` rad/s, and a deadband penalty when actuator torque exceeds 80% of the XML `forcerange`. Peak joint velocity and torque per episode are surfaced in `info` as `max_arm_qvel` / `max_arm_torque` and reported by `test_punch_policy.py` as the `Vmax` / `Tmax` columns. Tune via the `ACTION_RATE_PENALTY_COEF`, `QVEL_SAFETY_PENALTY_COEF`, and `TORQUE_SAFETY_PENALTY_COEF` constants in `punch_env.py`.
+- Target categories pick the **starting** position of an episode. When `--target-speed-factor > 0`, the target then drifts and bounces inside the bounding box of all *selected* categories — not just the starting bucket — so motion is meaningful when training on multiple categories. Selecting a single category keeps motion contained to that bucket.

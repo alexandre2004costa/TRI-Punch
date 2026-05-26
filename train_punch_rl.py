@@ -1,8 +1,11 @@
 import argparse
+import datetime as _dt
+import json
 import os
 from pathlib import Path
 import re
 import select
+import subprocess
 import sys
 import termios
 import tty
@@ -350,6 +353,61 @@ def choose_model(args, env):
     return model, False
 
 
+METADATA_SCHEMA_VERSION = 1
+
+
+def _git_info(repo_root):
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=str(repo_root), stderr=subprocess.DEVNULL
+        ).decode().strip()
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "dirty": None}
+
+    try:
+        status = subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=str(repo_root), stderr=subprocess.DEVNULL
+        ).decode()
+        dirty = bool(status.strip())
+    except (OSError, subprocess.CalledProcessError):
+        dirty = None
+
+    return {"commit": commit, "dirty": dirty}
+
+
+def _args_to_dict(args):
+    out = {}
+    for key, value in vars(args).items():
+        if isinstance(value, Path):
+            out[key] = str(value)
+        else:
+            out[key] = value
+    return out
+
+
+def write_metadata_sidecar(args, model, mean_reward, std_reward):
+    """Write a JSON sidecar next to the saved model describing this training run."""
+    sidecar_path = args.output.with_suffix(".json")
+    payload = {
+        "schema_version": METADATA_SCHEMA_VERSION,
+        "saved_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+        "git": _git_info(ROOT),
+        "model_path": str(args.output.with_suffix(".zip")),
+        "total_trained_timesteps": int(getattr(model, "num_timesteps", 0)),
+        "control_mode": CONTROL_MODE,
+        "frame_skip": FRAME_SKIP,
+        "selected_target_categories": selected_target_categories(args),
+        "eval": {
+            "n_episodes": args.eval_episodes,
+            "mean_reward": float(mean_reward),
+            "std_reward": float(std_reward),
+        },
+        "args": _args_to_dict(args),
+    }
+    sidecar_path.write_text(json.dumps(payload, indent=2, sort_keys=True))
+    print(f"  Wrote training metadata to {sidecar_path}")
+
+
 def train(args):
     validate_args(args)
 
@@ -403,6 +461,8 @@ def train(args):
         f"  Mean eval reward over {args.eval_episodes} episodes: {mean_reward:.2f}\n"
         f"  Eval reward std: {std_reward:.2f}"
     )
+
+    write_metadata_sidecar(args, model, mean_reward, std_reward)
 
 
 def parse_args():
