@@ -29,7 +29,7 @@ TORQUE_SAFETY_PENALTY_COEF = 3e-4
 
 MAX_REACH = 0.76
 PUNCH_RANGE_IDEAL = 0.46
-PUNCH_RANGE_TOLERANCE = 0.04
+PUNCH_RANGE_TOLERANCE = 0.02
 PUNCH_RANGE_MAX_ERROR = 0.25
 FACING_ALIGNMENT_MAX_ERROR = 2.0
 FACE_TARGET_RADIUS = 0.085
@@ -425,8 +425,10 @@ class PunchArmEnv(gym.Env):
             self.max_windup_speed = max(self.max_windup_speed, windup_speed)
 
         reward = 0.0
-        reward += 9.0 * progress
-        reward -= 1.4 * distance
+        # Stronger progress reward and larger distance penalty to encourage
+        # the agent to move closer to the target before attempting a punch.
+        reward += 12.0 * progress
+        reward -= 2.0 * distance
         reward += 3.0 * range_progress
         reward += 0.12 * range_score
         reward -= 0.45 * range_error
@@ -458,6 +460,14 @@ class PunchArmEnv(gym.Env):
         reward -= QVEL_SAFETY_PENALTY_COEF * float(np.dot(qvel_excess, qvel_excess))
         reward -= TORQUE_SAFETY_PENALTY_COEF * float(np.dot(torque_excess, torque_excess))
 
+        # Continuous overreach penalty (per step) to discourage reaching
+        # beyond the ideal punch range before contact occurs.
+        overreach = self.punch_range_distance - (PUNCH_RANGE_IDEAL + PUNCH_RANGE_TOLERANCE)
+        if overreach > 0.0:
+            # Small per-step penalty scaled by how far past the ideal range the
+            # shoulder-to-target distance is. Tune this coefficient if needed.
+            reward -= 1.5 * overreach
+
         self.max_contact_force = max(self.max_contact_force, contact_force)
 
         hit = contact_hit
@@ -470,8 +480,30 @@ class PunchArmEnv(gym.Env):
             reward += 14.0 * punch_speed
             reward += 0.015 * min(contact_force, MAX_FORCE_REWARD)
             reward += 5.0 * self.max_windup_speed
+            reward += 10.0 * facing_score
+
+            overreach = self.punch_range_distance - (PUNCH_RANGE_IDEAL + PUNCH_RANGE_TOLERANCE)
+            if overreach > 0.0:
+                reward -= 1.5 * overreach
+
             if punch_speed < MIN_PUNCH_SPEED:
                 reward -= 10.0
+
+            if facing_score < 0.5:
+                reward -= 10.0 * (0.5 - facing_score)
+
+            arm_qpos = self.data.qpos[self.qpos_adr]
+            # Distance to nearest joint limit across arm joints (per-joint).
+            dist_to_low = arm_qpos - JOINT_LOW
+            dist_to_high = JOINT_HIGH - arm_qpos
+            min_abs_dist = float(np.min(np.minimum(dist_to_low, dist_to_high)))
+            # If the closest joint is within `limit_tol` of its bound, apply
+            # a scaled penalty proportional to how close it is (0..1).
+            limit_tol = 0.05
+            closeness = max(0.0, (limit_tol - min_abs_dist) / limit_tol)
+            if closeness > 0.0:
+                # Soft penalty scaled by closeness; smaller than previous -20.0.
+                reward -= 5.0 * closeness
 
         self.best_distance = min(self.best_distance, distance)
         self.previous_end_effector_pos = end_pos
