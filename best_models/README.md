@@ -21,6 +21,7 @@ description.
 | [df3](df3.zip) · [meta](df3.json) | 2026-05-26 | 725k | 158.80 ± 80.54 | 16envs 27000tries on moving 1.1x targets |
 | [antistretch8](antistretch8.zip) · [meta](antistretch8.json) | 2026-05-27 | 9.72M | 200.67 ± 54.41 | antistretch8 16envs 81000tries on 120 episode steps |
 | [antistretch9](antistretch9.zip) · [meta](antistretch9.json) | 2026-05-28 | 19.76M | 204.72 ± 57.91 | antistretch9 16envs 405000tries on 120 episode steps |
+| [antistretch13](antistretch13.zip) · [meta](antistretch13.json) | 2026-05-30 | 22.74M | 173.45 ± 26.24 | antistretch13 16envs 243000tries on 150 episode steps |
 <!-- END MODEL TABLE -->
 
 ## How to add a new entry

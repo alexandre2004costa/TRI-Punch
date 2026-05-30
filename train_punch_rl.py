@@ -478,7 +478,7 @@ def parse_args():
             "trains one balanced target pass; legacy mode trains until Space is pressed."
         ),
     )
-    parser.add_argument("--episode-steps", type=int, default=120)
+    parser.add_argument("--episode-steps", type=int, default=150)
     parser.add_argument(
         "--target-mode",
         choices=("categories", "legacy"),
