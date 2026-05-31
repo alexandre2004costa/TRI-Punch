@@ -429,7 +429,7 @@ class PunchArmEnv(gym.Env):
         # the agent to move closer to the target before attempting a punch.
         reward += 12.0 * progress
         reward -= 2.2 * distance
-        reward += 3.0 * range_progress
+        reward += 4.5 * range_progress
         reward += 0.12 * range_score
         reward -= 0.45 * range_error
         reward += 1.5 * facing_progress

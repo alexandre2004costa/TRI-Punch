@@ -22,6 +22,7 @@ description.
 | [antistretch8](antistretch8.zip) · [meta](antistretch8.json) | 2026-05-27 | 9.72M | 200.67 ± 54.41 | antistretch8 16envs 81000tries on 120 episode steps |
 | [antistretch9](antistretch9.zip) · [meta](antistretch9.json) | 2026-05-28 | 19.76M | 204.72 ± 57.91 | antistretch9 16envs 405000tries on 120 episode steps |
 | [antistretch13](antistretch13.zip) · [meta](antistretch13.json) | 2026-05-30 | 22.74M | 173.45 ± 26.24 | antistretch13 16envs 243000tries on 150 episode steps |
+| [antistretch14](antistretch14.zip) · [meta](antistretch14.json) | 2026-05-31 | 28.88M | 186.03 ± 18.91 | antistretch14 16envs 243000tries on 150 episode steps (+reward range_progress) |
 <!-- END MODEL TABLE -->
 
 ## How to add a new entry
