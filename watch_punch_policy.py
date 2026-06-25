@@ -7,7 +7,7 @@ import mujoco.viewer
 import numpy as np
 from stable_baselines3 import PPO
 
-from punch_env import (
+from punch_env2 import (
     TARGET_DEPTH_BANDS,
     TARGET_HEIGHT_BANDS,
     TARGET_SIDE_BANDS,
@@ -133,6 +133,9 @@ def run(args):
         target_categories=selected_target_categories(args),
         control_mode=CONTROL_MODE,
         seed=args.seed,
+        kamikaze=args.kamikaze,
+        defense_mode=args.defense_mode,
+        multi_agent=args.multi_agent
     )
     try:
         model = PPO.load(args.policy, env=env)
@@ -271,6 +274,18 @@ def build_parser():
         help="Speed multiplier for moving targets. 0 keeps the target static; "
         "1.0 uses the default speed range; larger values move it faster. Default: 0.0",
     )
+
+    parser.add_argument('--kamikaze', 
+                        action='store_true', 
+                        help='Faz o alvo perseguir o peito do robô')
+    
+    parser.add_argument('--defense-mode',
+                        action='store_true',
+                        help='Ativa penalizações de dano e recompensas de bloqueio')
+    
+    parser.add_argument('--multi-agent', 
+                        action='store_true', 
+                        help='Ativa o modo de 2 robôs para Self-Play')
     return parser
 
 

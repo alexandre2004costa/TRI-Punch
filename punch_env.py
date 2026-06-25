@@ -8,6 +8,7 @@ from gymnasium import spaces
 
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = ROOT / "humanoid_punch.xml"
+MULTI_MODEL_PATH = ROOT / "humanoid_punch_multi.xml"  # NOVO
 
 LOW_GUARD_POSE = np.array([0.109, -0.067, -0.7], dtype=np.float64)
 WHEEL_STOP = np.zeros(2, dtype=np.float64)
@@ -137,20 +138,6 @@ def filter_target_category_names(depths=None, heights=None, sides=None):
 
 
 class PunchArmEnv(gym.Env):
-    """Small MuJoCo RL environment for learning a fast arm punch.
-
-    Action:
-        Three to six values in [-1, 1], depending on control_mode. The arm is
-        always controlled; wheels and torso rotation can be added.
-
-    Reward:
-        Dense hand distance/progress terms, punch-range shaping that rewards
-        driving into the ideal arm reach from either side, and a large hit bonus
-        scaled by impact velocity. The base is also rewarded for facing the
-        target before committing the punch. Episodes end only on a hit or when
-        the time limit expires.
-    """
-
     metadata = {"render_modes": []}
 
     def __init__(
@@ -167,8 +154,22 @@ class PunchArmEnv(gym.Env):
         target_categories=None,
         control_mode="arm-wheels",
         seed=None,
+        kamikaze=False, 
+        defense_mode=False,
+        multi_agent=False
     ):
-        self.model = mujoco.MjModel.from_xml_path(str(model_path))
+        
+        if self.multi_agent:
+            from stable_baselines3 import PPO
+            # Carregamos o mesmo modelo que o herói usa
+            self.opponent_policy = PPO.load(str(MODEL_PATH.parent / "different_targets.zip"), device="cpu")
+
+        self.kamikaze = kamikaze
+        self.defense_mode = defense_mode
+        self.multi_agent = multi_agent
+        # ESCOLHER O FICHEIRO XML BASEADO NA FLAG
+        xml_to_load = MULTI_MODEL_PATH if self.multi_agent else model_path
+        self.model = mujoco.MjModel.from_xml_path(str(xml_to_load))
         self.data = mujoco.MjData(self.model)
         self.episode_steps = episode_steps
         self.frame_skip = frame_skip
@@ -237,6 +238,41 @@ class PunchArmEnv(gym.Env):
             dtype=np.int32,
         )
         self.torso_actuator_id = None
+
+        # ====================================================
+        # INICIALIZAÇÃO MULTI-AGENT (IDs do Adversário)
+        # ====================================================
+        if self.multi_agent:
+            # Atuadores (Motores) do Adversário
+            self.opp_arm_actuator_ids = np.array([
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "opponent_shoulder_yaw_position"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "opponent_joint1_position"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "opponent_joint2_position"),
+            ], dtype=np.int32)
+            
+            self.opp_wheel_actuator_ids = np.array([
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "opponent_wheel_left_vel"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "opponent_wheel_right_vel"),
+            ], dtype=np.int32)
+            
+            # Articulações (Joints) do Adversário
+            self.opp_arm_joint_ids = np.array([
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "opponent_shoulder_yaw"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "opponent_joint1"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "opponent_joint2"),
+            ], dtype=np.int32)
+
+            self.opp_torso_body_id = _name_id(self.model, mujoco.mjtObj.mjOBJ_BODY, "opponent_torso")
+            
+            # ATENÇÃO: No modo multi-agente, o "alvo" principal do Herói é a cabeça do Oponente!
+            self.target_body_id = _name_id(self.model, mujoco.mjtObj.mjOBJ_BODY, "opponent_head")
+            
+        else:
+            # Comportamento Clássico (Alvo Flutuante)
+            self.target_body_id = _name_id(self.model, mujoco.mjtObj.mjOBJ_BODY, "target")
+            
+        # ====================================================
+
         if self.control_torso:
             self.torso_actuator_id = _name_id(
                 self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "hold_abdomen_z"
@@ -279,9 +315,6 @@ class PunchArmEnv(gym.Env):
         self.target_site_id = _name_id(
             self.model, mujoco.mjtObj.mjOBJ_SITE, "target_site"
         )
-        self.target_body_id = _name_id(
-            self.model, mujoco.mjtObj.mjOBJ_BODY, "target"
-        )
         self.torso_body_id = _name_id(
             self.model, mujoco.mjtObj.mjOBJ_BODY, "torso"
         )
@@ -298,6 +331,10 @@ class PunchArmEnv(gym.Env):
         self.commanded = LOW_GUARD_POSE.copy()
         self.wheel_command = WHEEL_STOP.copy()
         self.torso_command = TORSO_CENTER
+        if self.multi_agent:
+            self.opp_commanded = LOW_GUARD_POSE.copy()
+            self.opp_wheel_command = WHEEL_STOP.copy()
+            self.opp_torso_command = TORSO_CENTER
         self.previous_end_effector_pos = np.zeros(3, dtype=np.float64)
         self.previous_action = np.zeros(self.action_size, dtype=np.float64)
         self.steps = 0
@@ -332,10 +369,27 @@ class PunchArmEnv(gym.Env):
         if self.torso_actuator_id is not None:
             self.data.ctrl[self.torso_actuator_id] = self.torso_command
 
-        if target is None:
-            target = self._sample_target() if self.randomize_target else None
-        if target is not None:
-            self.model.body_pos[self.target_body_id, :3] = self._clamp_target(target)
+        # ==========================================
+        # MULTI-AGENT: Reset do Oponente
+        # ==========================================
+        if self.multi_agent:
+            self.opp_commanded = LOW_GUARD_POSE.copy()
+            self.opp_wheel_command = WHEEL_STOP.copy()
+            # Ajustar posições iniciais das juntas do oponente
+            for i, joint_id in enumerate(self.opp_arm_joint_ids):
+                adr = self.model.jnt_qposadr[joint_id]
+                self.data.qpos[adr] = LOW_GUARD_POSE[i]
+            
+            # Reset dos motores do oponente
+            self.data.ctrl[self.opp_arm_actuator_ids] = self.opp_commanded
+            self.data.ctrl[self.opp_wheel_actuator_ids] = self.opp_wheel_command
+
+        # Só posicionamos o alvo magicamente se não estivermos no modo multi-agent
+        if not self.multi_agent:
+            if target is None:
+                target = self._sample_target() if self.randomize_target else None
+            if target is not None:
+                self.model.body_pos[self.target_body_id, :3] = self._clamp_target(target)
         self._reset_target_motion()
 
         mujoco.mj_forward(self.model, self.data)
@@ -393,13 +447,33 @@ class PunchArmEnv(gym.Env):
         if self.torso_actuator_id is not None:
             self.data.ctrl[self.torso_actuator_id] = self.torso_command
 
+        # ==========================================
+        # MULTI-AGENT: Ações do Oponente
+        # ==========================================
+        if self.multi_agent:
+            # CÉREBRO TEMPORÁRIO: Movimentos aleatórios suaves
+            # No próximo passo, vamos substituir isto pelo modelo PPO!
+            opp_arm_action = self.rng.uniform(-0.6, 0.6, size=3)
+            opp_wheel_action = self.rng.uniform(-0.3, 0.3, size=2)
+
+            self.opp_commanded += opp_arm_action * self.max_command_speed * self.action_dt
+            self.opp_commanded = np.clip(self.opp_commanded, JOINT_LOW, JOINT_HIGH)
+            self.opp_wheel_command = opp_wheel_action * MAX_WHEEL_SPEED
+
+            self.data.ctrl[self.opp_arm_actuator_ids] = self.opp_commanded
+            self.data.ctrl[self.opp_wheel_actuator_ids] = self.opp_wheel_command
+
         contact_hit = False
+        body_hit = False
         contact_force = 0.0
         for _ in range(self.frame_skip):
             self._move_target(self.model.opt.timestep)
             mujoco.mj_step(self.model, self.data)
-            step_contact_hit, step_contact_force = self._target_contact()
+            
+            # ATUALIZADO: Agora recebemos 3 valores da função de contacto
+            step_contact_hit, step_contact_force, step_body_hit = self._target_contact()
             contact_hit = contact_hit or step_contact_hit
+            body_hit = body_hit or step_body_hit
             contact_force = max(contact_force, step_contact_force)
 
         self.steps += 1
@@ -460,18 +534,31 @@ class PunchArmEnv(gym.Env):
 
         self.max_contact_force = max(self.max_contact_force, contact_force)
 
+        # ATUALIZADO: Lógica de Terminação e Recompensas Defensivas
         hit = contact_hit
-        terminated = hit
+        
+        # REMOVIDA A IMUNIDADE: Se o alvo tocou no corpo, doeu! (mesmo que o robô também tenha tocado)
+        body_damaged = self.defense_mode and body_hit
+        
+        terminated = hit or body_damaged
         timed_out = self.steps >= self.episode_steps
         truncated = timed_out
 
-        if hit:
+        # NOVA LÓGICA: O corpo magoado anula qualquer tentativa de ataque
+        if body_damaged:
+            # Penalização BRUTAL. O robô tem de ter pânico de deixar o alvo aproximar-se do corpo.
+            reward -= 100.0  
+            
+        elif hit: 
+            # Só ganha os pontos de ataque SE não tiver levado pancada no corpo no mesmo frame
             reward += 25.0
             reward += 14.0 * punch_speed
             reward += 0.015 * min(contact_force, MAX_FORCE_REWARD)
             reward += 5.0 * self.max_windup_speed
             if punch_speed < MIN_PUNCH_SPEED:
                 reward -= 10.0
+            if self.defense_mode:
+                reward += 15.0  # Bónus limpo por intercetar o alvo longe do corpo
 
         self.best_distance = min(self.best_distance, distance)
         self.previous_end_effector_pos = end_pos
@@ -485,6 +572,7 @@ class PunchArmEnv(gym.Env):
             windup_speed=self.max_windup_speed,
             timed_out=timed_out,
         )
+        info["body_damaged"] = body_damaged
         info["action_delta_norm"] = float(np.linalg.norm(action_delta))
         info["arm_qvel_step"] = arm_qvel.copy()
         info["arm_qvel_max_step"] = float(arm_qvel_abs.max())
@@ -530,8 +618,8 @@ class PunchArmEnv(gym.Env):
             "torso_command": self.torso_command,
             "timed_out": timed_out,
             "target": self.target_pos.copy(),
-            "hand_pos": self.end_effector_pos.copy(), # <- ADICIONA ISTO
-            "arm_joints": self.data.qpos[self.qpos_adr].copy(), # <- ADICIONA ISTO
+            "hand_pos": self.end_effector_pos.copy(), 
+            "arm_joints": self.data.qpos[self.qpos_adr].copy(), 
             "target_category": self.current_target_category,
             "max_arm_qvel": self.max_arm_qvel,
             "max_arm_torque": self.max_arm_torque,
@@ -542,31 +630,32 @@ class PunchArmEnv(gym.Env):
 
     def _target_contact(self):
         contact_hit = False
+        body_hit = False # NOVO: Detetar colisões com o corpo
         max_normal_force = 0.0
 
         for contact_index in range(self.data.ncon):
             contact = self.data.contact[contact_index]
-            if not self._is_target_contact(contact):
+            geom1 = int(contact.geom1)
+            geom2 = int(contact.geom2)
+            
+            # Verificar se o alvo está envolvido na colisão
+            is_target = (geom1 in self.target_contact_geom_ids) or (geom2 in self.target_contact_geom_ids)
+            if not is_target:
                 continue
 
-            contact_hit = True
-            force = np.zeros(6, dtype=np.float64)
-            mujoco.mj_contactForce(self.model, self.data, contact_index, force)
-            max_normal_force = max(max_normal_force, abs(float(force[0])))
+            # Verificar se a colisão é com a luva/punho
+            is_glove = (geom1 == self.punch_hand_geom_id) or (geom2 == self.punch_hand_geom_id)
 
-        return contact_hit, max_normal_force
+            if is_glove:
+                contact_hit = True
+                force = np.zeros(6, dtype=np.float64)
+                mujoco.mj_contactForce(self.model, self.data, contact_index, force)
+                max_normal_force = max(max_normal_force, abs(float(force[0])))
+            elif self.defense_mode:
+                # Se o alvo chocou mas não foi com a luva, foi com o corpo!
+                body_hit = True
 
-    def _is_target_contact(self, contact):
-        geom1 = int(contact.geom1)
-        geom2 = int(contact.geom2)
-
-        return (
-            geom1 == self.punch_hand_geom_id
-            and geom2 in self.target_contact_geom_ids
-        ) or (
-            geom2 == self.punch_hand_geom_id
-            and geom1 in self.target_contact_geom_ids
-        )
+        return contact_hit, max_normal_force, body_hit
 
     @property
     def target_pos(self):
@@ -632,15 +721,11 @@ class PunchArmEnv(gym.Env):
 
     @property
     def observation(self):
-        # 1. Obter a posição de memória dos dados do sensor
         adr = self.model.sensor_adr[self.vision_sensor_id]
         dim = self.model.sensor_dim[self.vision_sensor_id]
         
-        # 2. Ler os 3 valores (X, Y, Z) do sensor de visão real!
-        # Este vetor é a posição do alvo RELATIVA à cabeça do robô
         sensor_relative_pos = self.data.sensordata[adr : adr + dim].copy()
         
-        # Podes continuar a usar as outras variáveis como end_velocity, etc.
         end_velocity = (
             self.end_effector_pos - self.previous_end_effector_pos
         ) / max(self.action_dt, 1e-8)
@@ -650,8 +735,6 @@ class PunchArmEnv(gym.Env):
         wheel_velocity_norm = self.data.qvel[self.wheel_qvel_adr] / MAX_WHEEL_SPEED
         wheel_command_norm = self.wheel_command / MAX_WHEEL_SPEED
         
-        # NOTA: O tamanho do array de observação vai mudar com isto! 
-        # Garante que ajustas o self.observation_size no __init__ se for preciso.
         return np.concatenate(
             [
                 qpos_norm,
@@ -659,7 +742,7 @@ class PunchArmEnv(gym.Env):
                 command_norm,
                 wheel_velocity_norm,
                 wheel_command_norm,
-                sensor_relative_pos / MAX_REACH, # O robô agora navega apenas pela visão!
+                sensor_relative_pos / MAX_REACH, 
                 self.end_effector_pos / MAX_REACH,
                 0.20 * end_velocity,
                 np.array(
@@ -787,6 +870,10 @@ class PunchArmEnv(gym.Env):
         return target
 
     def _reset_target_motion(self):
+        # NOVO: No modo multi-agent, não há alvo mágico voador
+        if self.multi_agent:
+            return
+
         if not self.moving_target:
             self.target_velocity[:] = 0.0
             return
@@ -802,26 +889,48 @@ class PunchArmEnv(gym.Env):
         ) * self.target_speed_factor
 
     def _move_target(self, dt):
+        # NOVO: No modo multi-agent, o oponente move-se com os motores, não por teletransporte
+        if self.multi_agent:
+            return
+
         if not self.moving_target:
             return
 
         target = self.model.body_pos[self.target_body_id, :3].copy()
-        target += self.target_velocity * dt
 
-        if self.current_target_category_def is None:
-            motion_bounds = ((0, MOVING_TARGET_X_RANGE), (1, MOVING_TARGET_Y_RANGE))
+        # ATUALIZADO: Lógica Kamikaze
+        if self.kamikaze:
+            robot_pos = self.torso_pos.copy()
+            # Calcular vetor direção do alvo para o peito do robô
+            direction = robot_pos - target
+            direction[2] = 0.0 # Ignorar a altura (Z) para o alvo não afundar no chão
+            distance = _norm(direction)
+            
+            if distance > 0.05:
+                direction = direction / distance
+                # O multiplicador 2.0 faz com que o alvo seja agressivo
+                self.target_velocity = direction * (2.0 * self.target_speed_factor)
+                
+            target += self.target_velocity * dt
+            
         else:
-            motion_bounds = (
-                (0, self.selection_x_range),
-                (1, self.selection_y_range),
-            )
+            # Lógica original de ricochete nas bordas
+            target += self.target_velocity * dt
 
-        for axis, bounds in motion_bounds:
-            if target[axis] < bounds[0]:
-                target[axis] = bounds[0]
-                self.target_velocity[axis] = abs(self.target_velocity[axis])
-            elif target[axis] > bounds[1]:
-                target[axis] = bounds[1]
-                self.target_velocity[axis] = -abs(self.target_velocity[axis])
+            if self.current_target_category_def is None:
+                motion_bounds = ((0, MOVING_TARGET_X_RANGE), (1, MOVING_TARGET_Y_RANGE))
+            else:
+                motion_bounds = (
+                    (0, self.selection_x_range),
+                    (1, self.selection_y_range),
+                )
+
+            for axis, bounds in motion_bounds:
+                if target[axis] < bounds[0]:
+                    target[axis] = bounds[0]
+                    self.target_velocity[axis] = abs(self.target_velocity[axis])
+                elif target[axis] > bounds[1]:
+                    target[axis] = bounds[1]
+                    self.target_velocity[axis] = -abs(self.target_velocity[axis])
 
         self.model.body_pos[self.target_body_id, :3] = self._clamp_target(target)
