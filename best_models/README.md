@@ -24,6 +24,7 @@ description.
 | [antistretch13](antistretch13.zip) · [meta](antistretch13.json) | 2026-05-30 | 22.74M | 173.45 ± 26.24 | antistretch13 16envs 243000tries on 150 episode steps |
 | [antistretch14](antistretch14.zip) · [meta](antistretch14.json) | 2026-05-31 | 28.88M | 186.03 ± 18.91 | antistretch14 16envs 243000tries on 150 episode steps (+reward range_progress) |
 | [continuous1](continuous1.zip) · [meta](continuous1.json) | 2026-06-25 | 10.63M | 18802.57 ± 1022.57 | continuous punching first version (new reward and training logic) |
+| [continuous2](continuous2.zip) · [meta](continuous2.json) | 2026-06-26 | 26.86M | 7335.63 ± 622.16 | continuous2 robot repositions better |
 <!-- END MODEL TABLE -->
 
 ## How to add a new entry

@@ -28,12 +28,12 @@ QVEL_SAFETY_PENALTY_COEF = 0.05
 TORQUE_SAFETY_PENALTY_COEF = 3e-4
 
 MAX_REACH = 0.76
-PUNCH_RANGE_IDEAL = 0.46
+PUNCH_RANGE_IDEAL = 0.36
 PUNCH_RANGE_TOLERANCE = 0.02
 PUNCH_RANGE_MAX_ERROR = 0.25
 FACING_ALIGNMENT_MAX_ERROR = 2.0
 FACE_TARGET_RADIUS = 0.085
-MIN_PUNCH_SPEED = 1.5
+MIN_PUNCH_SPEED = 1.0
 MAX_FORCE_REWARD = 600.0
 STANDARD_TARGET_X_RANGE = (0.38, 0.52)
 STANDARD_TARGET_Y_RANGE = (-0.18, 0.18)
@@ -310,6 +310,7 @@ class PunchArmEnv(gym.Env):
         self.current_target_category = "manual"
         self.current_target_category_def = None
         self.total_hits = 0
+        self.needs_retreat = False
         self._rebuild_target_sequence()
 
     def reset(self, *, seed=None, options=None):
@@ -350,6 +351,7 @@ class PunchArmEnv(gym.Env):
         self.previous_end_effector_pos = self.end_effector_pos.copy()
         self.best_distance = self.distance_to_target
         self.total_hits = 0
+        self.needs_retreat = False
 
         return self.observation, self._info(
             distance=self.best_distance,
@@ -441,7 +443,8 @@ class PunchArmEnv(gym.Env):
         reward += 2.0 * punch_setup_score
         reward += (0.10 + 0.20 * punch_setup_score) * punch_speed
         reward += 0.06 * arm_activity * punch_setup_score
-        reward -= 0.03 * arm_activity * (1.0 - punch_setup_score)
+        # Increase the penalty for arm movement when not perfectly lined up to punch
+        reward -= 0.15 * arm_activity * (1.0 - punch_setup_score)
         reward += 0.08 * self.max_windup_speed
         reward -= 0.015 * float(np.dot(arm_action, arm_action))
         reward -= 0.004 * float(np.dot(wheel_action, wheel_action))
@@ -451,6 +454,11 @@ class PunchArmEnv(gym.Env):
 
         action_delta = action - self.previous_action
         reward -= ACTION_RATE_PENALTY_COEF * float(np.dot(action_delta, action_delta))
+
+        # Force the arm back to LOW_GUARD_POSE when not punching
+        # This creates a 'spring' effect that fights against jitter
+        centering_penalty = np.sum(np.square(self.commanded - LOW_GUARD_POSE))
+        reward -= 0.02 * centering_penalty
 
         arm_qvel_abs = np.abs(arm_qvel)
         arm_torque = self.data.actuator_force[self.arm_actuator_ids]
@@ -472,14 +480,23 @@ class PunchArmEnv(gym.Env):
         extension_deg = extension_pct * 180.0
 
         for ext_deg in extension_deg:
-            if ext_deg <= 160.0:
+            if ext_deg <= 150.0:
                 reward -= 0.02 * ext_deg
             else:
-                reward -= 3.2 + 0.25 * (ext_deg - 160.0)
+                reward -= 3.2 + 0.25 * (ext_deg - 150.0)
 
         self.max_contact_force = max(self.max_contact_force, contact_force)
 
-        hit = contact_hit
+        if self.needs_retreat:
+            # The robot must back up at least 0.8 meters to reload its punch
+            if distance > 0.6:
+                self.needs_retreat = False  # Punch reloaded!
+            else:
+                reward -= 0.5  # Mild penalty for lingering in the danger zone
+
+        # Only allow a hit to register if the punch is loaded
+        hit = contact_hit and not self.needs_retreat
+
         timed_out = self.steps >= self.episode_steps
         terminated = False  # <-- NEVER END ON HIT
         truncated = timed_out
@@ -505,6 +522,9 @@ class PunchArmEnv(gym.Env):
                 
                 # ONLY count it as a combo hit if it was a real punch
                 self.total_hits += 1
+
+                # FORCE THE RETREAT: The robot must back up before it can score again!
+                self.needs_retreat = True
 
             else:
                 # THE THRESHOLD PENALTY
@@ -721,7 +741,7 @@ class PunchArmEnv(gym.Env):
                         self.distance_to_target / MAX_REACH,
                         self.steps / self.episode_steps,
                         self.max_windup_speed / 5.0,
-                        1.0,
+                        float(self.needs_retreat),
                     ],
                     dtype=np.float64,
                 ),
