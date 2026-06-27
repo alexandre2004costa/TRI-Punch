@@ -20,7 +20,7 @@ import sidecar as sidecar_utils
 
 ROOT = Path(__file__).resolve().parent
 MODELS_DIR = ROOT / "models"
-DEFAULT_POLICY = MODELS_DIR / "continuous.zip"
+DEFAULT_POLICY = MODELS_DIR / "continuous_v2_stageA_8960000_steps"
 CONTROL_MODE = "arm-wheels"
 FRAME_SKIP = 2
 
@@ -133,6 +133,7 @@ def run(args):
         target_categories=selected_target_categories(args),
         control_mode=CONTROL_MODE,
         seed=args.seed,
+        continuous_play=True,
     )
     try:
         model = PPO.load(args.policy, env=env)
@@ -152,14 +153,16 @@ def run(args):
         f"  Target movement: {'off' if args.target_speed_factor <= 0 else f'speed factor {args.target_speed_factor:.2f}'}.\n"
         "  Robot controls: arm + wheels.\n"
         f"  Playback slowdown: {args.slowdown:.2f}x.\n"
+        "  Session: continuous — runs forever, never resets.\n"
     )
     print_episode_start(reset_info)
 
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
         while viewer.is_running():
             step_start = time.time()
+            pre_step_target_pos = env.target_pos.copy()
             action, _ = model.predict(obs, deterministic=True)
-            obs, _, terminated, truncated, info = env.step(action)
+            obs, _, _, _, info = env.step(action)
             viewer.sync()
 
             # Check the info dictionary for a hit instead of termination
@@ -170,21 +173,25 @@ def run(args):
                     f"impact speed {info['impact_speed']:.2f} m/s, "
                     f"wind-up speed {info['max_windup_speed']:.2f} m/s)."
                 )
-                # Sleep briefly so you can visually register the impact 
-                # before the target teleports away
-                time.sleep(0.5)
-                
-                # Notice we DO NOT call env.reset() here anymore!
-                
-            elif truncated:
-                # The episode only truncates when the 1500 steps run out
-                print(
-                    f"\n--- EPISODE TIMEOUT ---\n"
-                    f"Total Combo: {info.get('total_hits', 0)} hits.\n"
-                )
-                time.sleep(1.0)
-                obs, reset_info = env.reset(options=reset_options)
-                print_episode_start(reset_info)
+                # The env already teleported the target to its next spot
+                # inside env.step() above, so the frame we just synced shows
+                # the *new* target, not the impact. Briefly rewind the
+                # render to the pre-hit position so the actual contact is
+                # visible, then cut over to the respawned target.
+                if args.hit_pause > 0:
+                    post_hit_target_pos = env.target_pos.copy()
+                    env.model.body_pos[env.target_body_id, :3] = pre_step_target_pos
+                    mujoco.mj_forward(env.model, env.data)
+                    viewer.sync()
+                    time.sleep(args.hit_pause)
+                    env.model.body_pos[env.target_body_id, :3] = post_hit_target_pos
+                    mujoco.mj_forward(env.model, env.data)
+                    viewer.sync()
+
+                # Notice we DO NOT call env.reset() here anymore! continuous_play=True
+                # on the env also means it never truncates on its own, so this
+                # session keeps running — robot pose and combo count persist
+                # across hits — until the viewer window is closed.
 
             elapsed = time.time() - step_start
             frame_time = env.action_dt * args.slowdown
@@ -207,13 +214,20 @@ def build_parser():
             "Explicit CLI flags still take precedence."
         ),
     )
-    parser.add_argument("--episode-steps", type=int, default=1500)
+    parser.add_argument("--episode-steps", type=int, default=600)
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument(
         "--slowdown",
         type=float,
         default=1.0,
         help="Wall-clock slowdown factor for replay. 2.0 plays at half speed.",
+    )
+    parser.add_argument(
+        "--hit-pause",
+        type=float,
+        default=0.6,
+        help="Seconds to hold the render on the impact position before the "
+        "respawned target appears. 0 disables the freeze-frame. Default: 0.6",
     )
     parser.add_argument(
         "--target",

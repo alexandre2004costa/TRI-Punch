@@ -49,6 +49,20 @@ MOVING_TARGET_Y_RANGE = (-0.34, 0.34)
 MOVING_TARGET_X_SPEED_RANGE = (0.05, 0.14)
 MOVING_TARGET_Y_SPEED_RANGE = (0.12, 0.28)
 MAX_TARGET_DISTANCE = 1.5  # Expanded to allow a proper fighting arena
+# "categories"/"legacy" target modes sample fixed world-frame coordinates that
+# assume the robot is still near its spawn pose. Once the wheels drive it
+# elsewhere, a freshly sampled target can land inside the robot's current arm
+# or torso; these clearances push it back out regardless of target_mode.
+MIN_TARGET_CLEARANCE_FROM_HAND = 0.22
+MIN_TARGET_CLEARANCE_FROM_TORSO = 0.30
+RANDOM_ARENA_X_RANGE = (-1.2, 1.2)
+RANDOM_ARENA_Y_RANGE = (-1.2, 1.2)
+# Matches the old "far" category's distance-from-robot band (0.72-1.03m,
+# median 0.86m) instead of an unbounded "always drive" distance.
+RANDOM_ARENA_MIN_ROBOT_DISTANCE = 0.72
+RANDOM_ARENA_MAX_ROBOT_DISTANCE = 1.05
+RANDOM_ARENA_FAILSAFE_DISTANCE = 1.0
+RANDOM_ARENA_MAX_SAMPLE_ATTEMPTS = 150
 
 TARGET_DEPTH_BANDS = {
     "close": (0.34, 0.44),
@@ -156,7 +170,7 @@ class PunchArmEnv(gym.Env):
     def __init__(
         self,
         model_path=MODEL_PATH,
-        episode_steps=1500, # Increased for continuous fighting
+        episode_steps=600, # ~4x the original single-try length: room for a few punches per episode
         frame_skip=2,
         randomize_target=True,
         moving_target=False,
@@ -167,10 +181,18 @@ class PunchArmEnv(gym.Env):
         target_categories=None,
         control_mode="arm-wheels",
         seed=None,
+        continuous_play=False,
     ):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
         self.episode_steps = episode_steps
+        # PPO still needs bounded episodes to truncate on (advantage
+        # estimation, periodic re-randomization), so training never sets
+        # this. Watching/demoing a trained policy wants a session that
+        # truly never ends, so continuous_play disables the time-based
+        # truncation while keeping the steps/episode_steps observation
+        # feature wrapped to the same range the policy was trained on.
+        self.continuous_play = bool(continuous_play)
         self.frame_skip = frame_skip
         self.randomize_target = randomize_target
         if moving_target and target_speed_factor <= 0.0:
@@ -301,6 +323,7 @@ class PunchArmEnv(gym.Env):
         self.previous_end_effector_pos = np.zeros(3, dtype=np.float64)
         self.previous_action = np.zeros(self.action_size, dtype=np.float64)
         self.steps = 0
+        self.steps_since_target = 0
         self.max_windup_speed = 0.0
         self.max_contact_force = 0.0
         self.max_arm_qvel = 0.0
@@ -333,8 +356,16 @@ class PunchArmEnv(gym.Env):
         if self.torso_actuator_id is not None:
             self.data.ctrl[self.torso_actuator_id] = self.torso_command
 
+        # _sample_target() (random mode) needs real torso_pos/torso_forward to
+        # do its distance/FOV check. Right after mj_resetData those are stale
+        # zeros, so without this the check always fails and silently falls
+        # back to placing the target on top of the robot.
+        mujoco.mj_forward(self.model, self.data)
+
         if target is None:
             target = self._sample_target() if self.randomize_target else None
+            if target is not None:
+                target = self._ensure_target_clearance(target)
         if target is not None:
             self.model.body_pos[self.target_body_id, :3] = self._clamp_target(target)
         self._reset_target_motion()
@@ -342,6 +373,7 @@ class PunchArmEnv(gym.Env):
         mujoco.mj_forward(self.model, self.data)
 
         self.steps = 0
+        self.steps_since_target = 0
         self.max_windup_speed = 0.0
         self.max_contact_force = 0.0
         self.max_arm_qvel = 0.0
@@ -406,6 +438,7 @@ class PunchArmEnv(gym.Env):
             contact_force = max(contact_force, step_contact_force)
 
         self.steps += 1
+        self.steps_since_target += 1
 
         end_pos = self.end_effector_pos.copy()
         end_velocity = (end_pos - start_pos) / self.action_dt
@@ -424,7 +457,7 @@ class PunchArmEnv(gym.Env):
         arm_activity = _norm(arm_action)
         punch_setup_score = range_score * facing_score
 
-        if self.steps < 55 and previous_distance > 0.12:
+        if self.steps_since_target < 55 and previous_distance > 0.12:
             self.max_windup_speed = max(self.max_windup_speed, windup_speed)
 
         reward = 0.0
@@ -480,7 +513,7 @@ class PunchArmEnv(gym.Env):
         self.max_contact_force = max(self.max_contact_force, contact_force)
 
         hit = contact_hit
-        timed_out = self.steps >= self.episode_steps
+        timed_out = (not self.continuous_play) and self.steps >= self.episode_steps
         terminated = False  # <-- NEVER END ON HIT
         truncated = timed_out
 
@@ -514,7 +547,7 @@ class PunchArmEnv(gym.Env):
             # --- CONTINUOUS SPARRING RESPAWN LOGIC ---
             # Teleport the target away regardless, so the robot can't just rest 
             # its hand on the target to farm points or avoid penalties.
-            new_target = self._sample_target()
+            new_target = self._ensure_target_clearance(self._sample_target())
             self.model.body_pos[self.target_body_id, :3] = self._clamp_target(new_target)
             self._reset_target_motion()
             
@@ -524,6 +557,7 @@ class PunchArmEnv(gym.Env):
             self.max_windup_speed = 0.0
             self.max_contact_force = 0.0
             self.best_distance = float('inf')
+            self.steps_since_target = 0
 
 
         self.best_distance = min(self.best_distance, distance)
@@ -703,8 +737,14 @@ class PunchArmEnv(gym.Env):
         command_norm = (self.commanded - JOINT_CENTER) / JOINT_HALF_RANGE
         wheel_velocity_norm = self.data.qvel[self.wheel_qvel_adr] / MAX_WHEEL_SPEED
         wheel_command_norm = self.wheel_command / MAX_WHEEL_SPEED
-        
-        # NOTA: O tamanho do array de observação vai mudar com isto! 
+        # In continuous_play, self.steps keeps growing forever since the
+        # episode never truncates; wrap it so this feature stays in the same
+        # [0, 1) range the policy saw during (bounded-episode) training.
+        episode_steps_elapsed = (
+            self.steps % self.episode_steps if self.continuous_play else self.steps
+        )
+
+        # NOTA: O tamanho do array de observação vai mudar com isto!
         # Garante que ajustas o self.observation_size no __init__ se for preciso.
         return np.concatenate(
             [
@@ -719,7 +759,7 @@ class PunchArmEnv(gym.Env):
                 np.array(
                     [
                         self.distance_to_target / MAX_REACH,
-                        self.steps / self.episode_steps,
+                        episode_steps_elapsed / self.episode_steps,
                         self.max_windup_speed / 5.0,
                         1.0,
                     ],
@@ -801,17 +841,18 @@ class PunchArmEnv(gym.Env):
             forward[2] = 0.0
             forward = _unit(forward)
 
-            # Rejection sampling: try up to 50 times to find a perfect spot
-            for _ in range(50):
+            # Rejection sampling: try several times to find a perfect spot
+            for _ in range(RANDOM_ARENA_MAX_SAMPLE_ATTEMPTS):
                 # 1. Random position inside the fixed map area (-1.2m to 1.2m)
-                tx = _sample_range(self.rng, (-1.2, 1.2))
-                ty = _sample_range(self.rng, (-1.2, 1.2))
+                tx = _sample_range(self.rng, RANDOM_ARENA_X_RANGE)
+                ty = _sample_range(self.rng, RANDOM_ARENA_Y_RANGE)
                 tz = _sample_range(self.rng, (0.05, 0.45))
                 candidate = np.array([tx, ty, tz], dtype=np.float64)
 
-                # 2. Force Driving: Must be at least 0.85m away
+                # 2. Must land in the old "far" category's distance band so it
+                # always sits just past arm's reach, never a long drive away.
                 dist_to_robot = _norm(candidate[:2] - robot_pos[:2])
-                if dist_to_robot < 0.85: # Increased from 0.45
+                if not (RANDOM_ARENA_MIN_ROBOT_DISTANCE <= dist_to_robot <= RANDOM_ARENA_MAX_ROBOT_DISTANCE):
                     continue
 
                 # 3. Always in vision: Uses a dot product to ensure a 120-degree FOV cone
@@ -821,14 +862,21 @@ class PunchArmEnv(gym.Env):
 
                 return candidate
 
-            # Failsafe: If the robot is at the very edge of the map facing outward, 
-            # no valid points exist in its vision. Force the target to spawn near 
-            # the map origin to lure the robot back to the center of the arena.
-            return np.array([
-                _sample_range(self.rng, (-0.2, 0.2)),
-                _sample_range(self.rng, (-0.2, 0.2)),
-                _sample_range(self.rng, (0.15, 0.35))
-            ], dtype=np.float64)
+            # Failsafe: no valid arena point satisfied both constraints (e.g. the
+            # robot is wedged in a corner facing outward). Spawn straight ahead of
+            # the robot's *current* position instead of an absolute point near the
+            # world origin — that guarantees the FOV and minimum-distance
+            # constraints regardless of where the robot is, instead of risking a
+            # target landing on top of the robot's body when it happens to be near
+            # the origin already.
+            lateral = np.array([-forward[1], forward[0], 0.0])
+            candidate = (
+                robot_pos
+                + forward * RANDOM_ARENA_FAILSAFE_DISTANCE
+                + lateral * _sample_range(self.rng, (-0.2, 0.2))
+            )
+            candidate[2] = _sample_range(self.rng, (0.15, 0.35))
+            return candidate
         
         if self.target_mode == "categories":
             return self._sample_category_target()
@@ -879,6 +927,27 @@ class PunchArmEnv(gym.Env):
             target *= MAX_TARGET_DISTANCE / distance
         return target
 
+    def _ensure_target_clearance(self, target):
+        """Push a sampled target away from the robot's current torso/hand.
+
+        Fixed-world-frame target modes (categories/legacy) don't know where
+        the robot has driven to, so without this a respawn can land inside
+        the robot's body or right on its hand.
+        """
+        target = np.asarray(target, dtype=np.float64).copy()
+        for reference_pos, min_clearance in (
+            (self.torso_pos, MIN_TARGET_CLEARANCE_FROM_TORSO),
+            (self.end_effector_pos, MIN_TARGET_CLEARANCE_FROM_HAND),
+        ):
+            offset = target - reference_pos
+            distance = _norm(offset)
+            if distance < min_clearance:
+                direction = _unit(offset)
+                if _norm(direction) < 1e-6:
+                    direction = np.array([1.0, 0.0, 0.0])
+                target = reference_pos + direction * min_clearance
+        return target
+
     def _reset_target_motion(self):
         if not self.moving_target:
             self.target_velocity[:] = 0.0
@@ -901,13 +970,19 @@ class PunchArmEnv(gym.Env):
         target = self.model.body_pos[self.target_body_id, :3].copy()
         target += self.target_velocity * dt
 
-        if self.current_target_category_def is None:
-            motion_bounds = ((0, MOVING_TARGET_X_RANGE), (1, MOVING_TARGET_Y_RANGE))
-        else:
+        if self.current_target_category_def is not None:
             motion_bounds = (
                 (0, self.selection_x_range),
                 (1, self.selection_y_range),
             )
+        elif self.target_mode == "random":
+            # "random" targets are placed anywhere in the full arena; clamping
+            # their drift to the narrow legacy box below would snap them back
+            # next to the robot's spawn point regardless of where the target
+            # (or the robot) actually is.
+            motion_bounds = ((0, RANDOM_ARENA_X_RANGE), (1, RANDOM_ARENA_Y_RANGE))
+        else:
+            motion_bounds = ((0, MOVING_TARGET_X_RANGE), (1, MOVING_TARGET_Y_RANGE))
 
         for axis, bounds in motion_bounds:
             if target[axis] < bounds[0]:

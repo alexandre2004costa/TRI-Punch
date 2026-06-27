@@ -485,7 +485,7 @@ def parse_args():
             "trains one balanced target pass; legacy mode trains until Space is pressed."
         ),
     )
-    parser.add_argument("--episode-steps", type=int, default=1500)
+    parser.add_argument("--episode-steps", type=int, default=600)
     parser.add_argument(
         "--target-mode",
         choices=("categories", "legacy", "random"),  # <-- Added random
@@ -555,7 +555,18 @@ def parse_args():
     parser.add_argument("--gamma", type=float, default=0.99)
     parser.add_argument("--gae-lambda", type=float, default=0.95)
     parser.add_argument("--clip-range", type=float, default=0.2)
-    parser.add_argument("--ent-coef", type=float, default=0.0)
+    parser.add_argument(
+        "--ent-coef",
+        type=float,
+        default=0.01,
+        help=(
+            "PPO entropy bonus. Continuous sparring needs the policy to keep "
+            "exploring drive-then-punch behavior across a wide arena instead "
+            "of collapsing onto a single safe routine early; 0.0 (the PPO "
+            "library default) converges faster but risks that collapse. "
+            "Default: 0.01"
+        ),
+    )
     parser.add_argument("--vf-coef", type=float, default=0.5)
     parser.add_argument("--max-grad-norm", type=float, default=0.5)
 
