@@ -265,12 +265,15 @@ def learn(model, args, callback, reset_num_timesteps):
         callbacks.append(hit_callback)
 
     if args.total_timesteps is not None:
-        model.learn(
-            total_timesteps=args.total_timesteps,
-            progress_bar=True,
-            callback=CallbackList(callbacks),
-            reset_num_timesteps=reset_num_timesteps,
-        )
+        try:
+            model.learn(
+                total_timesteps=args.total_timesteps,
+                progress_bar=True,
+                callback=CallbackList(callbacks),
+                reset_num_timesteps=reset_num_timesteps,
+            )
+        except KeyboardInterrupt:
+            print("\nInterrupted; saving the model...")
         return
 
     stop_callback = None
@@ -569,13 +572,18 @@ def parse_args():
     parser.add_argument(
         "--ent-coef",
         type=float,
-        default=0.01,
+        default=0.003,
         help=(
             "PPO entropy bonus. Continuous sparring needs the policy to keep "
             "exploring drive-then-punch behavior across a wide arena instead "
-            "of collapsing onto a single safe routine early; 0.0 (the PPO "
-            "library default) converges faster but risks that collapse. "
-            "Default: 0.01"
+            "of collapsing onto a single safe routine early, but 0.01 (this "
+            "project's old default) was too strong once the extension/"
+            "action-rate/recovery penalties were raised: train/std climbed "
+            "from ~14 to ~22 over 19M steps with no sign of leveling off, "
+            "meaning the optimizer was chasing the entropy bonus instead of "
+            "settling on a policy. 0.0 (the PPO library default) avoids that "
+            "but risks collapsing onto a single safe routine early. "
+            "Default: 0.003"
         ),
     )
     parser.add_argument("--vf-coef", type=float, default=0.5)

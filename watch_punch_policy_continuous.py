@@ -9,6 +9,7 @@ from stable_baselines3 import PPO
 
 from continuous_punch_env import (
     LOW_GUARD_POSE,
+    POST_HIT_RECOVERY_STEPS,
     TARGET_DEPTH_BANDS,
     TARGET_HEIGHT_BANDS,
     TARGET_SIDE_BANDS,
@@ -178,6 +179,7 @@ def run(args):
         control_mode=CONTROL_MODE,
         seed=args.seed,
         continuous_play=True,
+        post_hit_recovery_steps=args.post_hit_recovery_steps,
     )
     try:
         model = PPO.load(args.policy, env=env)
@@ -198,6 +200,7 @@ def run(args):
         "  Robot controls: arm + wheels.\n"
         f"  Playback slowdown: {args.slowdown:.2f}x.\n"
         "  Session: continuous — runs forever, never resets.\n"
+        f"  Post-hit recovery: {'off' if args.post_hit_recovery_steps <= 0 else f'{args.post_hit_recovery_steps} steps'}.\n"
     )
     print_episode_start(reset_info)
 
@@ -279,6 +282,19 @@ def build_parser():
         type=float,
         default=1.0,
         help="Wall-clock slowdown factor for replay. 2.0 plays at half speed.",
+    )
+    parser.add_argument(
+        "--post-hit-recovery-steps",
+        type=int,
+        default=0,
+        help="Must match what the policy was trained with (train_continuous.py "
+        "defaults to 25) or the recovery-to-guard behavior won't engage at "
+        "all during replay - the env will just go target-live immediately, "
+        "same as the old pre-recovery behavior. Default: 0 (off, safe for "
+        "models trained before this existed). --from-sidecar fills this in "
+        "automatically for a model's *final* save, but not for individual "
+        f"numbered checkpoints, which have no sidecar of their own. ({POST_HIT_RECOVERY_STEPS} "
+        "is train_continuous.py's current default.)",
     )
     parser.add_argument(
         "--recovery-pause",

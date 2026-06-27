@@ -23,9 +23,19 @@ MAX_TORSO_SPEED = 2.0
 
 ARM_QVEL_SAFETY_LIMIT = np.array([4.0, 7.0, 8.0], dtype=np.float64)
 ARM_TORQUE_SAFE_FRACTION = 0.8
-ACTION_RATE_PENALTY_COEF = 0.03
+# Raised from 0.03: the policy was thrashing the arm with rapid back-and-forth
+# action changes even when not actively punching, so jitter is now costlier.
+ACTION_RATE_PENALTY_COEF = 0.05
 QVEL_SAFETY_PENALTY_COEF = 0.05
 TORQUE_SAFETY_PENALTY_COEF = 3e-4
+# Joint extension penalty: smooth, monotonic, mild below the breakpoint and
+# steep above it. Raised from 0.02/3.2/0.25 - the arm was reaching full
+# mechanical extension (180°) too often, which isn't realistic for a real
+# arm to sustain.
+EXTENSION_PENALTY_BREAKPOINT_DEG = 160.0
+EXTENSION_PENALTY_LOW_SLOPE = 0.035
+EXTENSION_PENALTY_HIGH_BASE = EXTENSION_PENALTY_LOW_SLOPE * EXTENSION_PENALTY_BREAKPOINT_DEG
+EXTENSION_PENALTY_HIGH_SLOPE = 0.6
 
 MAX_REACH = 0.76
 PUNCH_RANGE_IDEAL = 0.46
@@ -42,8 +52,17 @@ MAX_FORCE_REWARD = 600.0
 # and is instead rewarded for bringing the arm back to guard.
 POST_HIT_RECOVERY_STEPS = 25
 RECOVERY_GUARD_MAX_ERROR = 1.2
-RECOVERY_GUARD_PROGRESS_COEF = 8.0
-RECOVERY_GUARD_REWARD_COEF = 1.5
+# progress_coef lower than the normal target-chase's 12.0 (and reward_coef
+# raised) on purpose: rewarding raw speed-of-closing as heavily as punching
+# does taught the arm to snap back to guard as a violent recoil. Rewarding
+# steady closeness more than how fast it just improved discourages that
+# without removing the incentive to actually get back to guard.
+RECOVERY_GUARD_PROGRESS_COEF = 4.0
+RECOVERY_GUARD_REWARD_COEF = 2.0
+# Extra multiplier on the qvel-safety-excess penalty during recovery only -
+# there's no live target to chase, so going past the normal safe joint speed
+# here is just an unrealistic snap, not a punch, and should cost more.
+RECOVERY_QVEL_PENALTY_MULTIPLIER = 2.5
 STANDARD_TARGET_X_RANGE = (0.38, 0.52)
 STANDARD_TARGET_Y_RANGE = (-0.18, 0.18)
 STANDARD_TARGET_Z_RANGE = (0.14, 0.30)
@@ -529,10 +548,12 @@ class PunchArmEnv(gym.Env):
         extension_deg = extension_pct * 180.0
 
         for ext_deg in extension_deg:
-            if ext_deg <= 160.0:
-                reward -= 0.02 * ext_deg
+            if ext_deg <= EXTENSION_PENALTY_BREAKPOINT_DEG:
+                reward -= EXTENSION_PENALTY_LOW_SLOPE * ext_deg
             else:
-                reward -= 3.2 + 0.25 * (ext_deg - 160.0)
+                reward -= EXTENSION_PENALTY_HIGH_BASE + EXTENSION_PENALTY_HIGH_SLOPE * (
+                    ext_deg - EXTENSION_PENALTY_BREAKPOINT_DEG
+                )
 
         self.max_contact_force = max(self.max_contact_force, contact_force)
 
@@ -667,7 +688,11 @@ class PunchArmEnv(gym.Env):
         qvel_excess = np.maximum(arm_qvel_abs - ARM_QVEL_SAFETY_LIMIT, 0.0)
         torque_safe_threshold = ARM_TORQUE_SAFE_FRACTION * self.arm_actuator_force_limit
         torque_excess = np.maximum(arm_torque_abs - torque_safe_threshold, 0.0)
-        reward -= QVEL_SAFETY_PENALTY_COEF * float(np.dot(qvel_excess, qvel_excess))
+        reward -= (
+            RECOVERY_QVEL_PENALTY_MULTIPLIER
+            * QVEL_SAFETY_PENALTY_COEF
+            * float(np.dot(qvel_excess, qvel_excess))
+        )
         reward -= TORQUE_SAFETY_PENALTY_COEF * float(np.dot(torque_excess, torque_excess))
 
         timed_out = (not self.continuous_play) and self.steps >= self.episode_steps
