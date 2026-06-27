@@ -35,6 +35,15 @@ FACING_ALIGNMENT_MAX_ERROR = 2.0
 FACE_TARGET_RADIUS = 0.085
 MIN_PUNCH_SPEED = 1.5
 MAX_FORCE_REWARD = 600.0
+# After a hit, the target teleports immediately but is treated as "not live"
+# for this many steps (action_dt=timestep*frame_skip, so 25 steps ~= 0.5s at
+# the default 0.02s action_dt) - matches the watch script's recovery beat.
+# During this blackout the policy can't see the target (observation masked)
+# and is instead rewarded for bringing the arm back to guard.
+POST_HIT_RECOVERY_STEPS = 25
+RECOVERY_GUARD_MAX_ERROR = 1.2
+RECOVERY_GUARD_PROGRESS_COEF = 8.0
+RECOVERY_GUARD_REWARD_COEF = 1.5
 STANDARD_TARGET_X_RANGE = (0.38, 0.52)
 STANDARD_TARGET_Y_RANGE = (-0.18, 0.18)
 STANDARD_TARGET_Z_RANGE = (0.14, 0.30)
@@ -161,8 +170,11 @@ class PunchArmEnv(gym.Env):
         Dense hand distance/progress terms, punch-range shaping that rewards
         driving into the ideal arm reach from either side, and a large hit bonus
         scaled by impact velocity. The base is also rewarded for facing the
-        target before committing the punch. Episodes end only on a hit or when
-        the time limit expires.
+        target before committing the punch. A hit never ends the episode (the
+        target just teleports); only the time limit truncates. If
+        post_hit_recovery_steps > 0, each hit is followed by that many steps
+        where the new target is hidden from observation and the only reward
+        is for returning the arm to LOW_GUARD_POSE, before it goes live again.
     """
 
     metadata = {"render_modes": []}
@@ -182,6 +194,7 @@ class PunchArmEnv(gym.Env):
         control_mode="arm-wheels",
         seed=None,
         continuous_play=False,
+        post_hit_recovery_steps=0,
     ):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
@@ -193,6 +206,12 @@ class PunchArmEnv(gym.Env):
         # truncation while keeping the steps/episode_steps observation
         # feature wrapped to the same range the policy was trained on.
         self.continuous_play = bool(continuous_play)
+        # 0 reproduces the old behavior exactly (target goes live again the
+        # instant it relocates) - existing checkpoints trained before this
+        # existed never see recovery_steps_remaining > 0, so their observation
+        # distribution is untouched.
+        self.post_hit_recovery_steps = max(0, int(post_hit_recovery_steps))
+        self.recovery_steps_remaining = 0
         self.frame_skip = frame_skip
         self.randomize_target = randomize_target
         if moving_target and target_speed_factor <= 0.0:
@@ -374,6 +393,7 @@ class PunchArmEnv(gym.Env):
 
         self.steps = 0
         self.steps_since_target = 0
+        self.recovery_steps_remaining = 0
         self.max_windup_speed = 0.0
         self.max_contact_force = 0.0
         self.max_arm_qvel = 0.0
@@ -410,6 +430,10 @@ class PunchArmEnv(gym.Env):
             torso_action = float(action[action_index])
         else:
             torso_action = 0.0
+
+        if self.recovery_steps_remaining > 0:
+            return self._recovery_step(action, arm_action, wheel_action, torso_action)
+
         start_pos = self.end_effector_pos.copy()
         target_pos = self.target_pos.copy()
         direction_to_target = _unit(target_pos - start_pos)
@@ -557,7 +581,13 @@ class PunchArmEnv(gym.Env):
             self.max_windup_speed = 0.0
             self.max_contact_force = 0.0
             self.best_distance = float('inf')
-            self.steps_since_target = 0
+            if self.post_hit_recovery_steps > 0:
+                # The new target is already placed above, but it stays "not
+                # live" (hidden from observation, no hit detection) until the
+                # recovery blackout ends - see _recovery_step.
+                self.recovery_steps_remaining = self.post_hit_recovery_steps
+            else:
+                self.steps_since_target = 0
 
 
         self.best_distance = min(self.best_distance, distance)
@@ -572,6 +602,97 @@ class PunchArmEnv(gym.Env):
             windup_speed=self.max_windup_speed,
             timed_out=timed_out,
         )
+        info["recovering"] = False
+        info["action_delta_norm"] = float(np.linalg.norm(action_delta))
+        info["arm_qvel_step"] = arm_qvel.copy()
+        info["arm_qvel_max_step"] = float(arm_qvel_abs.max())
+        info["arm_qvel_excess_step"] = float(np.linalg.norm(qvel_excess))
+        info["arm_torque_step"] = arm_torque.copy()
+        info["arm_torque_max_step"] = float(arm_torque_abs.max())
+        info["arm_torque_excess_step"] = float(np.linalg.norm(torque_excess))
+        return self.observation, reward, terminated, truncated, info
+
+    def _recovery_step(self, action, arm_action, wheel_action, torso_action):
+        """Step the sim while the just-hit target is still "not live".
+
+        No target-seeking reward, no hit detection - just lets the arm
+        actuators (still policy-driven) get rewarded for settling back
+        toward LOW_GUARD_POSE before the next target appears.
+        """
+        previous_guard_error = self._recovery_guard_error(self.data.qpos[self.qpos_adr])
+
+        self.commanded += arm_action * self.max_command_speed * self.action_dt
+        self.commanded = np.clip(self.commanded, JOINT_LOW, JOINT_HIGH)
+        self.wheel_command = wheel_action * MAX_WHEEL_SPEED
+        self.torso_command += torso_action * MAX_TORSO_SPEED * self.action_dt
+        self.torso_command = float(np.clip(self.torso_command, TORSO_LOW, TORSO_HIGH))
+        self.data.ctrl[self.arm_actuator_ids] = self.commanded
+        self.data.ctrl[self.wheel_actuator_ids] = self.wheel_command
+        if self.torso_actuator_id is not None:
+            self.data.ctrl[self.torso_actuator_id] = self.torso_command
+
+        for _ in range(self.frame_skip):
+            # No _move_target/_target_contact: the next target is physically
+            # placed already but treated as inert until the blackout ends.
+            mujoco.mj_step(self.model, self.data)
+
+        self.steps += 1
+        self.steps_since_target += 1
+        self.recovery_steps_remaining -= 1
+
+        end_pos = self.end_effector_pos.copy()
+        arm_qpos = self.data.qpos[self.qpos_adr]
+        guard_error = self._recovery_guard_error(arm_qpos)
+        guard_progress = previous_guard_error - guard_error
+        guard_score = self._recovery_guard_score(guard_error)
+
+        reward = 0.0
+        reward += RECOVERY_GUARD_PROGRESS_COEF * guard_progress
+        reward += RECOVERY_GUARD_REWARD_COEF * guard_score
+        reward -= 0.015 * float(np.dot(arm_action, arm_action))
+        reward -= 0.004 * float(np.dot(wheel_action, wheel_action))
+        reward -= 0.003 * torso_action * torso_action
+        arm_qvel = self.data.qvel[self.qvel_adr]
+        reward -= 0.001 * float(np.dot(arm_qvel, arm_qvel))
+
+        action_delta = action - self.previous_action
+        reward -= ACTION_RATE_PENALTY_COEF * float(np.dot(action_delta, action_delta))
+
+        arm_qvel_abs = np.abs(arm_qvel)
+        arm_torque = self.data.actuator_force[self.arm_actuator_ids]
+        arm_torque_abs = np.abs(arm_torque)
+        self.max_arm_qvel = max(self.max_arm_qvel, float(arm_qvel_abs.max()))
+        self.max_arm_torque = max(self.max_arm_torque, float(arm_torque_abs.max()))
+
+        qvel_excess = np.maximum(arm_qvel_abs - ARM_QVEL_SAFETY_LIMIT, 0.0)
+        torque_safe_threshold = ARM_TORQUE_SAFE_FRACTION * self.arm_actuator_force_limit
+        torque_excess = np.maximum(arm_torque_abs - torque_safe_threshold, 0.0)
+        reward -= QVEL_SAFETY_PENALTY_COEF * float(np.dot(qvel_excess, qvel_excess))
+        reward -= TORQUE_SAFETY_PENALTY_COEF * float(np.dot(torque_excess, torque_excess))
+
+        timed_out = (not self.continuous_play) and self.steps >= self.episode_steps
+        terminated = False
+        truncated = timed_out
+
+        if self.recovery_steps_remaining == 0:
+            # Blackout over: the already-placed target goes live next step.
+            self.steps_since_target = 0
+            self.best_distance = self.distance_to_target
+
+        self.previous_end_effector_pos = end_pos
+        self.previous_action = action.copy()
+
+        info = self._info(
+            distance=self.distance_to_target,
+            hit=False,
+            punch_speed=0.0,
+            contact_force=0.0,
+            windup_speed=self.max_windup_speed,
+            timed_out=timed_out,
+        )
+        info["recovering"] = True
+        info["recovery_steps_remaining"] = self.recovery_steps_remaining
+        info["guard_error"] = guard_error
         info["action_delta_norm"] = float(np.linalg.norm(action_delta))
         info["arm_qvel_step"] = arm_qvel.copy()
         info["arm_qvel_max_step"] = float(arm_qvel_abs.max())
@@ -718,6 +839,12 @@ class PunchArmEnv(gym.Env):
         facing_error = 1.0 - float(facing_alignment)
         return max(0.0, 1.0 - min(facing_error / FACING_ALIGNMENT_MAX_ERROR, 1.0))
 
+    def _recovery_guard_error(self, arm_qpos):
+        return _norm(np.asarray(arm_qpos, dtype=np.float64) - LOW_GUARD_POSE)
+
+    def _recovery_guard_score(self, guard_error):
+        return max(0.0, 1.0 - min(float(guard_error) / RECOVERY_GUARD_MAX_ERROR, 1.0))
+
     @property
     def observation(self):
         # 1. Obter a posição de memória dos dados do sensor
@@ -727,12 +854,20 @@ class PunchArmEnv(gym.Env):
         # 2. Ler os 3 valores (X, Y, Z) do sensor de visão real!
         # Este vetor é a posição do alvo RELATIVA à cabeça do robô
         sensor_relative_pos = self.data.sensordata[adr : adr + dim].copy()
-        
+
+        # During the post-hit recovery blackout the new target is already
+        # placed physically but shouldn't be visible to the policy yet - hide
+        # its position entirely so it can't "peek" and chase it early instead
+        # of learning to settle back to guard.
+        target_active = self.recovery_steps_remaining <= 0
+        if not target_active:
+            sensor_relative_pos = np.zeros_like(sensor_relative_pos)
+
         # Podes continuar a usar as outras variáveis como end_velocity, etc.
         end_velocity = (
             self.end_effector_pos - self.previous_end_effector_pos
         ) / max(self.action_dt, 1e-8)
-        
+
         qpos_norm = (self.data.qpos[self.qpos_adr] - JOINT_CENTER) / JOINT_HALF_RANGE
         command_norm = (self.commanded - JOINT_CENTER) / JOINT_HALF_RANGE
         wheel_velocity_norm = self.data.qvel[self.wheel_qvel_adr] / MAX_WHEEL_SPEED
@@ -743,6 +878,7 @@ class PunchArmEnv(gym.Env):
         episode_steps_elapsed = (
             self.steps % self.episode_steps if self.continuous_play else self.steps
         )
+        distance_feature = self.distance_to_target / MAX_REACH if target_active else 0.0
 
         # NOTA: O tamanho do array de observação vai mudar com isto!
         # Garante que ajustas o self.observation_size no __init__ se for preciso.
@@ -758,10 +894,15 @@ class PunchArmEnv(gym.Env):
                 0.20 * end_velocity,
                 np.array(
                     [
-                        self.distance_to_target / MAX_REACH,
+                        distance_feature,
                         episode_steps_elapsed / self.episode_steps,
                         self.max_windup_speed / 5.0,
-                        1.0,
+                        # Repurposed from an always-1.0 constant into a
+                        # target_active flag: old checkpoints never see this
+                        # go to 0 (post_hit_recovery_steps=0 by default for
+                        # any env that didn't ask for it), so this is fully
+                        # backward compatible.
+                        1.0 if target_active else 0.0,
                     ],
                     dtype=np.float64,
                 ),

@@ -17,6 +17,7 @@ from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor
 
 from continuous_punch_env import (
+    POST_HIT_RECOVERY_STEPS,
     TARGET_DEPTH_BANDS,
     TARGET_HEIGHT_BANDS,
     TARGET_SIDE_BANDS,
@@ -186,6 +187,7 @@ def make_env(args, rank=0):
             target_categories=selected_target_categories(args),
             control_mode=CONTROL_MODE,
             seed=args.seed + rank if args.seed is not None else None,
+            post_hit_recovery_steps=args.post_hit_recovery_steps,
         )
 
     return _init
@@ -544,6 +546,15 @@ def parse_args():
         default=0.0,
         help="Speed multiplier for moving targets. 0 keeps the target static; "
         "1.0 uses the default speed range; larger values move it faster. Default: 0.0",
+    )
+    parser.add_argument(
+        "--post-hit-recovery-steps",
+        type=int,
+        default=POST_HIT_RECOVERY_STEPS,
+        help="Env steps after each hit during which the new target is hidden "
+        "from observation and the only reward is for bringing the arm back "
+        "to LOW_GUARD_POSE. 0 disables this and goes target-live immediately, "
+        f"matching the old behavior. Default: {POST_HIT_RECOVERY_STEPS}",
     )
 
     parser.add_argument("--hidden-size", type=int, default=64)
