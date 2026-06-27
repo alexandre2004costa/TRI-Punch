@@ -8,9 +8,11 @@ import numpy as np
 from stable_baselines3 import PPO
 
 from continuous_punch_env import (
+    LOW_GUARD_POSE,
     TARGET_DEPTH_BANDS,
     TARGET_HEIGHT_BANDS,
     TARGET_SIDE_BANDS,
+    WHEEL_STOP,
     PunchArmEnv,
     filter_target_category_names,
     target_category_names,
@@ -88,6 +90,48 @@ def selected_target_categories(args):
     )
 
 
+def play_hit_recovery(env, viewer, pre_hit_target_pos, impact_speed, duration, slowdown):
+    """Animate the just-hit target flying off while the arm drops back to guard.
+
+    Runs real physics (scripted ctrl, no policy) instead of just freezing the
+    render, so the recovery the user sees is an actual settle of the arm, not
+    a fake pause. The next target only appears once this finishes.
+    """
+    if duration <= 0:
+        return
+
+    direction = pre_hit_target_pos - env.torso_pos
+    direction[2] = 0.0
+    direction_norm = np.linalg.norm(direction)
+    direction = direction / direction_norm if direction_norm > 1e-6 else np.array([1.0, 0.0, 0.0])
+    throw_distance = min(0.25 + impact_speed * 0.18, 1.1)
+    arc_height = 0.20
+
+    env.commanded = LOW_GUARD_POSE.copy()
+    env.wheel_command = WHEEL_STOP.copy()
+    env.data.ctrl[env.arm_actuator_ids] = env.commanded
+    env.data.ctrl[env.wheel_actuator_ids] = env.wheel_command
+
+    dt = env.model.opt.timestep
+    steps = max(1, int(round(duration / dt)))
+    for step_index in range(1, steps + 1):
+        t = step_index / steps
+        target_pos = pre_hit_target_pos.copy()
+        target_pos += direction * throw_distance * t
+        target_pos[2] += arc_height * 4.0 * t * (1.0 - t)
+        env.model.body_pos[env.target_body_id, :3] = target_pos
+
+        mujoco.mj_step(env.model, env.data)
+        viewer.sync()
+        time.sleep(dt * slowdown)
+
+    # The arm/torso moved during this scripted recovery without going through
+    # env.step(), so the velocity term in the next observation would otherwise
+    # see a bogus multi-step jump; resync it to a clean zero before handing
+    # control back to the policy.
+    env.previous_end_effector_pos = env.end_effector_pos.copy()
+
+
 def print_episode_start(info):
     target = info["target"]
     print(
@@ -160,7 +204,11 @@ def run(args):
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
         while viewer.is_running():
             step_start = time.time()
-            pre_step_target_pos = env.target_pos.copy()
+            # body_pos, not env.target_pos (the site): the site has its own
+            # small fixed local offset, so capturing/restoring via the site
+            # position would bake that offset in twice when reassigned back
+            # into body_pos below.
+            pre_step_target_pos = env.model.body_pos[env.target_body_id, :3].copy()
             action, _ = model.predict(obs, deterministic=True)
             obs, _, _, _, info = env.step(action)
             viewer.sync()
@@ -175,18 +223,22 @@ def run(args):
                 )
                 # The env already teleported the target to its next spot
                 # inside env.step() above, so the frame we just synced shows
-                # the *new* target, not the impact. Briefly rewind the
-                # render to the pre-hit position so the actual contact is
-                # visible, then cut over to the respawned target.
-                if args.hit_pause > 0:
-                    post_hit_target_pos = env.target_pos.copy()
-                    env.model.body_pos[env.target_body_id, :3] = pre_step_target_pos
-                    mujoco.mj_forward(env.model, env.data)
-                    viewer.sync()
-                    time.sleep(args.hit_pause)
-                    env.model.body_pos[env.target_body_id, :3] = post_hit_target_pos
-                    mujoco.mj_forward(env.model, env.data)
-                    viewer.sync()
+                # the *new* target, not the impact. Rewind to the pre-hit
+                # position, throw it away from the punch, and let the arm
+                # settle back to guard before the new target appears.
+                post_hit_target_pos = env.model.body_pos[env.target_body_id, :3].copy()
+                play_hit_recovery(
+                    env,
+                    viewer,
+                    pre_hit_target_pos=pre_step_target_pos,
+                    impact_speed=info["impact_speed"],
+                    duration=args.recovery_pause,
+                    slowdown=args.slowdown,
+                )
+                obs = env.observation
+                env.model.body_pos[env.target_body_id, :3] = post_hit_target_pos
+                mujoco.mj_forward(env.model, env.data)
+                viewer.sync()
 
                 # Notice we DO NOT call env.reset() here anymore! continuous_play=True
                 # on the env also means it never truncates on its own, so this
@@ -215,7 +267,13 @@ def build_parser():
         ),
     )
     parser.add_argument("--episode-steps", type=int, default=600)
-    parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="RNG seed for target placement. Default: unset, so every run gets "
+        "a fresh random sequence. Pass a fixed value to reproduce an exact replay.",
+    )
     parser.add_argument(
         "--slowdown",
         type=float,
@@ -223,11 +281,13 @@ def build_parser():
         help="Wall-clock slowdown factor for replay. 2.0 plays at half speed.",
     )
     parser.add_argument(
-        "--hit-pause",
+        "--recovery-pause",
         type=float,
-        default=0.6,
-        help="Seconds to hold the render on the impact position before the "
-        "respawned target appears. 0 disables the freeze-frame. Default: 0.6",
+        default=0.5,
+        help="Seconds after a hit spent throwing the old target away and "
+        "settling the arm back to guard before the next target appears. "
+        "0 disables the recovery beat and shows the next target immediately. "
+        "Default: 0.5",
     )
     parser.add_argument(
         "--target",
