@@ -62,11 +62,51 @@ The target is modelled as a small ``opponent'' body with a spherical head mounte
 
 \subsection{Action and Observation Space}
 
-From Stage 1 onward, the policy controls the arm and the wheels, giving a 5-dimensional continuous action in $[-1,1]^5$: three values are integrated into incremental position commands for the arm joints, and two values map directly to left/right wheel angular velocity commands (up to $\pm10$~rad/s). An optional control mode additionally exposes a torso-yaw command, although none of the reported checkpoints use it. The observation is a 26-dimensional vector combining normalized arm joint positions and velocities, normalized commanded arm positions, normalized wheel velocity and command, the vision-sensor's relative target position, the normalized end-effector position and velocity, and a handful of scalar progress/timing features. Stage 0's fixed-base policy used a smaller version of the same idea, without the wheel-related terms.
+From Stage 1 onward, the policy controls the arm and the wheels, giving a 5-dimensional continuous action in $[-1,1]^5$: three values are integrated into incremental position commands for the arm joints, and two values map directly to left/right wheel angular velocity commands (up to $\pm10$~rad/s). An optional control mode additionally exposes a torso-yaw command, although none of the reported checkpoints use it. The observation is a 26-dimensional vector; Table~\ref{tab:obs} breaks it down into its twelve components, their dimensionality, and what each one represents. Stage 0's fixed-base policy used a smaller version of the same idea, without the wheel-related terms, and without the target-active flag, which was only introduced alongside the Stage 4 recovery phase (Section~\ref{sec:stages}).
+
+\begin{table*}[t]
+\caption{Observation Vector Components (26 Dimensions Total)}
+\begin{center}
+\begin{tabular}{|l|c|p{11.5cm}|}
+\hline
+\textbf{Component} & \textbf{Dim.} & \textbf{Description} \\
+\hline
+Arm joint positions & 3 & \texttt{shoulder\_yaw}, \texttt{joint1}, \texttt{joint2} angles, each normalized about the midpoint of its joint range. \\
+\hline
+Arm joint velocities & 3 & Angular velocities of the same three joints, scaled by a fixed factor. \\
+\hline
+Commanded arm positions & 3 & The policy's own running position-command target for each arm joint, normalized the same way as the joint positions, so the network can track its own command integrator rather than re-deriving it from the observation alone. \\
+\hline
+Wheel velocities & 2 & Left and right wheel angular velocities, normalized by the $\pm10$~rad/s wheel-speed limit. \\
+\hline
+Wheel commands & 2 & Left and right wheel velocity commands, normalized the same way. \\
+\hline
+Target relative position & 3 & Target position relative to the head-mounted vision sensor, normalized by the arm's maximum reach. Zeroed out during the Stage 4 post-hit recovery phase, so the target cannot be tracked while it is meant to be hidden from the policy. \\
+\hline
+End-effector position & 3 & Hand position in the robot frame, normalized by maximum reach. \\
+\hline
+End-effector velocity & 3 & Hand linear velocity, scaled by a fixed factor. \\
+\hline
+Distance to target & 1 & Remaining distance from the hand to the target surface, normalized by maximum reach; also zeroed during the recovery phase. \\
+\hline
+Episode progress & 1 & Fraction of the current episode elapsed, wrapped to stay in $[0,1)$ during the continuous (non-truncating) replay sessions used for qualitative evaluation. \\
+\hline
+Wind-up speed & 1 & Maximum hand speed recorded while retracting from the target since it last became active, scaled by a fixed factor. \\
+\hline
+Target-active flag & 1 & $1$ once the (possibly already-relocated) target is visible and live, $0$ throughout the post-hit recovery phase. Repurposed from an always-$1$ placeholder used before Stage 4, so it is backward compatible with checkpoints trained without a recovery phase. \\
+\hline
+\textbf{Total} & \textbf{26} & \\
+\hline
+\end{tabular}
+\label{tab:obs}
+\end{center}
+\end{table*}
 
 \subsection{Training and Reproducibility Tooling}
 
-Every stage is trained with PPO using a small multilayer-perceptron policy/value network (typically two hidden layers of 64 units), parallel vectorized environments (4--16, depending on the run), $n_{\text{steps}}=2048$, a batch size of 256, 10 epochs per update, $\gamma=0.99$, GAE $\lambda=0.95$, a clip range of $0.2$, and a learning rate of $3\times10^{-4}$ (Table~\ref{tab:hparams}); the entropy coefficient and number of environments vary slightly between runs. From the per-area target-zone restructuring onward, every saved checkpoint is written with a JSON ``sidecar'' file recording the exact CLI arguments, the git commit it was trained from, and the final evaluation statistics, so that any trained policy can be replayed or re-evaluated under precisely the environment configuration it was trained with. Selected checkpoints are promoted into a curated model registry as project milestones; checkpoints saved before this tooling existed (most of Stage 1) have no recorded numeric metrics.
+Every stage is trained with PPO using the same small multilayer-perceptron policy/value network and the hyperparameters listed in Table~\ref{tab:hparams}; the entropy coefficient and the number of parallel environments are the only settings that vary between runs. From the per-area target-zone restructuring onward, every checkpoint is saved with a JSON sidecar recording its exact configuration and evaluation statistics, which is how the numbers in Table~\ref{tab:results} were obtained reliably; checkpoints saved before this tooling existed (most of Stage 1) have no recorded numeric metrics.
+
+Two training-dynamics issues recurred across runs and are worth recording for anyone repeating this setup, since neither is visible from the hyperparameters alone. First, reward curves consistently plateau well before the training budgets used here are exhausted: resuming \texttt{stage4\_a\_recovery\_static} into \texttt{stage4\_b\_recovery\_resumed\_moving} for a further $53.6$ million steps raised the mean reward by only about $12\%$, most of which was already reached within the first $20$--$30$ million steps of that run. Second, partway through Stage 4 development, the magnitudes of several reward penalty terms (Section~\ref{sec:reward}) were increased without revisiting the entropy coefficient; under the resulting reward scale, the policy's action standard deviation climbed steadily for tens of millions of steps instead of shrinking, indicating the optimizer was being pulled toward the entropy bonus rather than converging on a policy -- a failure mode that the reward curve alone did not make obvious. Lowering the entropy coefficient from $0.01$ to $0.003$ for \texttt{stage4\_c\_recovery\_fresh\_lowent} resolved this: its action standard deviation shrank from $0.46$ to about $0.20$ within the first $20$ million steps and stayed flat for the remaining $40$ million. The general lesson is that the entropy coefficient should be re-examined whenever reward-term magnitudes change, and that the policy's action standard deviation, not just the reward curve, is the more direct signal for catching this kind of drift early.
 
 \begin{table}[htbp]
 \caption{Representative PPO Hyperparameters}
@@ -114,15 +154,15 @@ A two-wheel differential-drive base was added to the robot, and the action space
 
 \subsection{Stage 2: Moving Targets}
 
-Target motion was generalized into a controlled training condition: a target-speed factor lets the target drift and bounce inside the bounding box of the active target zones throughout an attempt, instead of only being repositioned between attempts. This is also when an arm-extension (``anti-stretch'') penalty was introduced to discourage the policy from fully locking out the elbow and shoulder while chasing a moving target -- a behavior the previous, static-target policies had no incentive to avoid. The \texttt{df3} checkpoint is the first one trained under this condition, followed by the \texttt{antistretch8/9/13/14} family, which progressively scaled up training (from under one million to nearly 29 million environment steps) and extended the episode length (from 35 to 150 steps) to give the policy more room to track a relocating target within a single attempt.
+Target motion was generalized into a controlled training condition: a target-speed factor lets the target drift and bounce inside the bounding box of the active target zones throughout an attempt, instead of only being repositioned between attempts. This is also when an arm-extension (``anti-stretch'') penalty was introduced to discourage the policy from fully locking out the elbow and shoulder while chasing a moving target -- a behavior the previous, static-target policies had no incentive to avoid. The \texttt{stage2\_a\_initial} checkpoint is the first one trained under this condition, followed by \texttt{stage2\_b\_scaled}, \texttt{stage2\_c\_scaled\_more}, \texttt{stage2\_d\_longer\_episodes}, and \texttt{stage2\_e\_longer\_episodes\_scaled}, which progressively scaled up training (from under one million to nearly 29 million environment steps) and extended the episode length (from 35 to 150 steps) to give the policy more room to track a relocating target within a single attempt.
 
 \subsection{Stage 3: Multiple Punches in a Row}
 
-The task was then changed from a single reach-and-strike trial into continuous sparring: a hit no longer ends the episode, it only relocates the target, so one rollout becomes a sequence of many consecutive punching attempts (Section~\ref{sec:reward} describes the accompanying lazy-touch threshold that keeps this change from being exploited). Target placement was also generalized again, from fixed zone boxes to rejection-sampling anywhere in the arena within a robot-relative distance band and a $120^{\circ}$ forward field-of-view cone, so the target behaves more like an opponent that stays roughly in front of the robot at striking range rather than teleporting to a fixed world-frame zone. \texttt{continuous1} is the first checkpoint trained this way, with very long (1500-step) episodes; \texttt{continuous\_v3\_stageC} repeats the idea with shorter (600-step) episodes and the new arena-style target sampling, resumed from intermediate stages A and B of the same run.
+The task was then changed from a single reach-and-strike trial into continuous sparring: a hit no longer ends the episode, it only relocates the target, so one rollout becomes a sequence of many consecutive punching attempts (Section~\ref{sec:reward} describes the accompanying lazy-touch threshold that keeps this change from being exploited). Target placement was also generalized again, from fixed zone boxes to rejection-sampling anywhere in the arena within a robot-relative distance band and a $120^{\circ}$ forward field-of-view cone, so the target behaves more like an opponent that stays roughly in front of the robot at striking range rather than teleporting to a fixed world-frame zone. \texttt{stage3\_a\_long\_episodes} is the first checkpoint trained this way, with very long (1500-step) episodes; \texttt{stage3\_b\_arena\_sampling} repeats the idea with shorter (600-step) episodes and the new arena-style target sampling, resumed from intermediate stages A and B of the same run.
 
 \subsection{Stage 4: Structured Recovery Between Punches}
 
-The continuous-sparring loop of Stage 3 lets the policy chain hits as fast as it physically can. Stage 4 adds a brief, fixed-length recovery phase after every scored hit: the next target is already placed but is hidden from the observation and excluded from hit detection for about half a second, during which the only reward available is for driving the arm back to a low-guard pose. This turns the hit-and-relocate loop into an explicit punch~$\rightarrow$~recover-to-guard~$\rightarrow$~re-engage cycle. \texttt{continuous\_v4\_recovery} is the first checkpoint trained with this mechanic, on static targets only, to isolate the new guard-return behavior; \texttt{continuous\_v4B} resumes from it with moving targets restored and trains at much larger scale; \texttt{continuous\_v5} restarts training from scratch under the same recovery mechanic with a lower entropy coefficient and fewer parallel environments. The most recent commit at the time of writing further reworked the MuJoCo scene (a more detailed ``boxing'' scene and a contact-stability fix reducing visible jitter) and trained a further model on top of it, but that run has not yet been promoted with a fresh evaluation sidecar, so it is not included in Section~\ref{sec:results}.
+The continuous-sparring loop of Stage 3 lets the policy chain hits as fast as it physically can. Stage 4 adds a brief, fixed-length recovery phase after every scored hit: the next target is already placed but is hidden from the observation and excluded from hit detection for about half a second, during which the only reward available is for driving the arm back to a low-guard pose. This turns the hit-and-relocate loop into an explicit punch~$\rightarrow$~recover-to-guard~$\rightarrow$~re-engage cycle. \texttt{stage4\_a\_recovery\_static} is the first checkpoint trained with this mechanic, on static targets only, to isolate the new guard-return behavior; \texttt{stage4\_b\_recovery\_resumed\_moving} resumes from it with moving targets restored and trains at much larger scale; \texttt{stage4\_c\_recovery\_fresh\_lowent} restarts training from scratch under the same recovery mechanic with a lower entropy coefficient and fewer parallel environments. The most recent commit at the time of writing further reworked the MuJoCo scene (a more detailed ``boxing'' scene and a contact-stability fix reducing visible jitter) and trained a further model on top of it, but that run has not yet been promoted with a fresh evaluation sidecar, so it is not included in Section~\ref{sec:results}.
 
 \section{Reward Design Evolution}
 \label{sec:reward}
@@ -153,25 +193,25 @@ Table~\ref{tab:results} reports the final evaluation statistics (mean $\pm$ std.
 \hline
 \textbf{Checkpoint} & \textbf{Stage} & \textbf{Trained steps} & \textbf{Episode length} & \textbf{Eval.\ mean reward} \\
 \hline
-\texttt{df3} & 2 -- Moving targets & $0.72$M & $35$ & $158.8 \pm 80.5$ \\
+\texttt{stage2\_a\_initial} & 2 -- Moving targets & $0.72$M & $35$ & $158.8 \pm 80.5$ \\
 \hline
-\texttt{antistretch8} & 2 -- Moving targets & $9.72$M & $120$ & $200.7 \pm 54.4$ \\
+\texttt{stage2\_b\_scaled} & 2 -- Moving targets & $9.72$M & $120$ & $200.7 \pm 54.4$ \\
 \hline
-\texttt{antistretch9} & 2 -- Moving targets & $19.76$M & $120$ & $204.7 \pm 57.9$ \\
+\texttt{stage2\_c\_scaled\_more} & 2 -- Moving targets & $19.76$M & $120$ & $204.7 \pm 57.9$ \\
 \hline
-\texttt{antistretch13} & 2 -- Moving targets & $22.74$M & $150$ & $173.4 \pm 26.2$ \\
+\texttt{stage2\_d\_longer\_episodes} & 2 -- Moving targets & $22.74$M & $150$ & $173.4 \pm 26.2$ \\
 \hline
-\texttt{antistretch14} & 2 -- Moving targets & $28.88$M & $150$ & $186.0 \pm 18.9$ \\
+\texttt{stage2\_e\_longer\_episodes\_scaled} & 2 -- Moving targets & $28.88$M & $150$ & $186.0 \pm 18.9$ \\
 \hline
-\texttt{continuous1} & 3 -- Combo sparring & $10.63$M & $1500$ & $18802.6 \pm 1022.6$ \\
+\texttt{stage3\_a\_long\_episodes} & 3 -- Combo sparring & $10.63$M & $1500$ & $18802.6 \pm 1022.6$ \\
 \hline
-\texttt{continuous\_v3\_stageC} & 3 -- Combo sparring & $23.88$M & $600$ & $4782.9 \pm 1428.2$ \\
+\texttt{stage3\_b\_arena\_sampling} & 3 -- Combo sparring & $23.88$M & $600$ & $4782.9 \pm 1428.2$ \\
 \hline
-\texttt{continuous\_v4\_recovery} & 4 -- Guard recovery & $6.83$M & $600$ & $2258.2 \pm 249.8$ \\
+\texttt{stage4\_a\_recovery\_static} & 4 -- Guard recovery & $6.83$M & $600$ & $2258.2 \pm 249.8$ \\
 \hline
-\texttt{continuous\_v4B} & 4 -- Guard recovery & $60.45$M & $600$ & $2527.6 \pm 368.7$ \\
+\texttt{stage4\_b\_recovery\_resumed\_moving} & 4 -- Guard recovery & $60.45$M & $600$ & $2527.6 \pm 368.7$ \\
 \hline
-\texttt{continuous\_v5} & 4 -- Guard recovery & $60.01$M & $600$ & $1867.6 \pm 290.0$ \\
+\texttt{stage4\_c\_recovery\_fresh\_lowent} & 4 -- Guard recovery & $60.01$M & $600$ & $1867.6 \pm 290.0$ \\
 \hline
 \end{tabular}
 \label{tab:results}
@@ -185,7 +225,7 @@ Table~\ref{tab:results} reports the final evaluation statistics (mean $\pm$ std.
 \label{fig:curve}
 \end{figure}
 
-A few within-stage trends are still informative. Across Stage 2, scaling from \texttt{df3} to \texttt{antistretch9} raised the mean reward roughly $30\%$ before lengthening the episode again (\texttt{antistretch13/14}) introduced a new, harder distribution of attempts and a corresponding drop. Across Stage 4, resuming \texttt{continuous\_v4\_recovery} into \texttt{continuous\_v4B} with moving targets restored increased the mean reward, while the from-scratch restart \texttt{continuous\_v5} starts lower, as expected for a freshly initialized policy under the hardest combination of conditions tried so far (moving targets, continuous combos, and the recovery phase together).
+A few within-stage trends are still informative. Across Stage 2, scaling from \texttt{stage2\_a\_initial} to \texttt{stage2\_c\_scaled\_more} raised the mean reward roughly $30\%$ before lengthening the episode again (\texttt{stage2\_d\_longer\_episodes} and \texttt{stage2\_e\_longer\_episodes\_scaled}) introduced a new, harder distribution of attempts and a corresponding drop. Across Stage 4, resuming \texttt{stage4\_a\_recovery\_static} into \texttt{stage4\_b\_recovery\_resumed\_moving} with moving targets restored increased the mean reward, while the from-scratch restart \texttt{stage4\_c\_recovery\_fresh\_lowent} starts lower, as expected for a freshly initialized policy under the hardest combination of conditions tried so far (moving targets, continuous combos, and the recovery phase together).
 
 \section{Discussion and Limitations}
 
