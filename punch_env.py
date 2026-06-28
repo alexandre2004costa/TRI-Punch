@@ -158,15 +158,23 @@ class PunchArmEnv(gym.Env):
         defense_mode=False,
         multi_agent=False
     ):
+        # 1. Guarda a flag primeiro
+        self.multi_agent = multi_agent
         
+        # 2. Carrega a IA do oponente de forma segura, garantindo que o caminho é uma string
         if self.multi_agent:
             from stable_baselines3 import PPO
-            # Carregamos o mesmo modelo que o herói usa
-            self.opponent_policy = PPO.load(str(MODEL_PATH.parent / "different_targets.zip"), device="cpu")
-
+            import os
+            # Usar os.path.join para evitar confusões com o objeto Path do pathlib
+            opp_model_file = os.path.join(str(ROOT), "models", "different_targets.zip")
+            if not os.path.exists(opp_model_file):
+                 print(f"[AVISO] O modelo {opp_model_file} não foi encontrado. O Oponente não se vai mexer.")
+                 self.opponent_policy = None
+            else:
+                 self.opponent_policy = PPO.load(opp_model_file, device="cpu")
+                 
         self.kamikaze = kamikaze
         self.defense_mode = defense_mode
-        self.multi_agent = multi_agent
         # ESCOLHER O FICHEIRO XML BASEADO NA FLAG
         xml_to_load = MULTI_MODEL_PATH if self.multi_agent else model_path
         self.model = mujoco.MjModel.from_xml_path(str(xml_to_load))
@@ -448,13 +456,28 @@ class PunchArmEnv(gym.Env):
             self.data.ctrl[self.torso_actuator_id] = self.torso_command
 
         # ==========================================
-        # MULTI-AGENT: Ações do Oponente
+        # MULTI-AGENT: Ações do Oponente (O Fantasma)
         # ==========================================
         if self.multi_agent:
-            # CÉREBRO TEMPORÁRIO: Movimentos aleatórios suaves
-            # No próximo passo, vamos substituir isto pelo modelo PPO!
-            opp_arm_action = self.rng.uniform(-0.6, 0.6, size=3)
-            opp_wheel_action = self.rng.uniform(-0.3, 0.3, size=2)
+            opp_action = np.zeros(self.action_size, dtype=np.float64)
+            
+            # Se carregámos um modelo válido, pedimos a ação à rede neuronal
+            if hasattr(self, 'opponent_policy') and self.opponent_policy is not None:
+                # 1. Capturar o estado do mundo na perspetiva do Oponente
+                opp_obs = self._get_opponent_observation()
+                # 2. Pedir ao modelo (Fantasma) qual a melhor ação
+                action_tuple, _ = self.opponent_policy.predict(opp_obs, deterministic=True)
+                opp_action = np.asarray(action_tuple, dtype=np.float64)
+            else:
+                # Fallback: Se não houver modelo, movimentos espasmódicos
+                opp_arm_action = self.rng.uniform(-0.6, 0.6, size=3)
+                opp_wheel_action = self.rng.uniform(-0.3, 0.3, size=2)
+                opp_action = np.concatenate([opp_arm_action, opp_wheel_action])
+
+            # Processar a ação do oponente
+            opp_action = np.clip(opp_action, -1.0, 1.0)
+            opp_arm_action = opp_action[0:3]
+            opp_wheel_action = opp_action[3:5] if self.control_wheels else WHEEL_STOP
 
             self.opp_commanded += opp_arm_action * self.max_command_speed * self.action_dt
             self.opp_commanded = np.clip(self.opp_commanded, JOINT_LOW, JOINT_HIGH)
@@ -756,6 +779,60 @@ class PunchArmEnv(gym.Env):
                 ),
             ]
         ).astype(np.float32)
+
+
+    def _get_opponent_observation(self):
+        """Calcula o vetor de observação (tamanho 26) para o Robô 2."""
+        # 1. Posições e Velocidades das Articulações (Braço e Rodas) do Oponente
+        opp_qpos = self.data.qpos[self.model.jnt_qposadr[self.opp_arm_joint_ids]]
+        opp_qvel = self.data.qvel[self.model.jnt_dofadr[self.opp_arm_joint_ids]]
+        opp_wheel_vel = self.data.qvel[self.model.jnt_dofadr[self.opp_wheel_actuator_ids]] # Assumindo que wheel_actuator ids são mapeados para joints
+        
+        qpos_norm = (opp_qpos - JOINT_CENTER) / JOINT_HALF_RANGE
+        command_norm = (self.opp_commanded - JOINT_CENTER) / JOINT_HALF_RANGE
+        wheel_velocity_norm = opp_wheel_vel / MAX_WHEEL_SPEED
+        wheel_command_norm = self.opp_wheel_command / MAX_WHEEL_SPEED
+        
+        # 2. Dados Relativos ao Alvo (O Alvo do Oponente é o Herói)
+        # O Herói está na posição do torso: self.torso_pos
+        # O Oponente está em: self.data.xpos[self.opp_torso_body_id]
+        hero_pos = self.torso_pos.copy()
+        opp_pos = self.data.xpos[self.opp_torso_body_id].copy()
+        
+        # Sensor Relativo: Um vetor muito simples entre oponente e herói
+        sensor_relative_pos = hero_pos - opp_pos
+        
+        # Para simplificar a perceção do Fantasma (uma vez que não estamos a usar a câmara real invertida)
+        # Assumimos a mão do oponente na sua base mais o alcance
+        opp_hand_pos = opp_pos + np.array([-0.3, 0, 0]) 
+        end_velocity = np.zeros(3) # Aproximação para manter o shape
+        
+        dist_to_hero = _norm(sensor_relative_pos)
+        
+        # Reconstruir o vetor exato de 26 valores que a rede neuronal PPO espera
+        obs = np.concatenate(
+            [
+                qpos_norm,
+                0.15 * opp_qvel,
+                command_norm,
+                wheel_velocity_norm,
+                wheel_command_norm,
+                sensor_relative_pos / MAX_REACH, 
+                opp_hand_pos / MAX_REACH,
+                0.20 * end_velocity,
+                np.array(
+                    [
+                        dist_to_hero / MAX_REACH,
+                        self.steps / self.episode_steps,
+                        0.0, # windup speed falso
+                        1.0,
+                    ],
+                    dtype=np.float64,
+                ),
+            ]
+        ).astype(np.float32)
+        
+        return obs
 
     def _resolve_target_categories(self, category_names):
         if category_names is None:
