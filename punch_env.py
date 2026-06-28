@@ -263,7 +263,7 @@ class PunchArmEnv(gym.Env):
                 _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "opponent_wheel_left_vel"),
                 _name_id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, "opponent_wheel_right_vel"),
             ], dtype=np.int32)
-            
+
             # Articulações (Joints) do Adversário
             self.opp_arm_joint_ids = np.array([
                 _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "opponent_shoulder_yaw"),
@@ -271,8 +271,29 @@ class PunchArmEnv(gym.Env):
                 _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "opponent_joint2"),
             ], dtype=np.int32)
 
+            # Juntas das rodas do adversário (para ler a velocidade real via dof, não o id do atuador)
+            self.opp_wheel_joint_ids = np.array([
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "opponent_wheel_left_joint"),
+                _name_id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "opponent_wheel_right_joint"),
+            ], dtype=np.int32)
+            self.opp_wheel_qvel_adr = np.array(
+                [self.model.jnt_dofadr[joint_id] for joint_id in self.opp_wheel_joint_ids],
+                dtype=np.int32,
+            )
+
             self.opp_torso_body_id = _name_id(self.model, mujoco.mjtObj.mjOBJ_BODY, "opponent_torso")
-            
+            self.opp_end_effector_site_id = _name_id(
+                self.model, mujoco.mjtObj.mjOBJ_SITE, "opponent_end_effector"
+            )
+            self.hero_head_site_id = _name_id(
+                self.model, mujoco.mjtObj.mjOBJ_SITE, "hero_head_site"
+            )
+            self.opp_vision_sensor_id = mujoco.mj_name2id(
+                self.model, mujoco.mjtObj.mjOBJ_SENSOR, "opponent_vision_target_pos"
+            )
+            if self.opp_vision_sensor_id == -1:
+                raise RuntimeError("Sensor 'opponent_vision_target_pos' não encontrado no XML!")
+
             # ATENÇÃO: No modo multi-agente, o "alvo" principal do Herói é a cabeça do Oponente!
             self.target_body_id = _name_id(self.model, mujoco.mjtObj.mjOBJ_BODY, "opponent_head")
             
@@ -344,6 +365,8 @@ class PunchArmEnv(gym.Env):
             self.opp_commanded = LOW_GUARD_POSE.copy()
             self.opp_wheel_command = WHEEL_STOP.copy()
             self.opp_torso_command = TORSO_CENTER
+            self.opp_previous_end_effector_pos = np.zeros(3, dtype=np.float64)
+            self.opp_max_windup_speed = 0.0
         self.previous_end_effector_pos = np.zeros(3, dtype=np.float64)
         self.previous_action = np.zeros(self.action_size, dtype=np.float64)
         self.steps = 0
@@ -392,11 +415,7 @@ class PunchArmEnv(gym.Env):
                 self.data.qpos[qpos_adr] = LOW_GUARD_POSE[i]
                 self.data.qvel[qvel_adr] = 0.0
                 
-            for joint_id in self.opp_wheel_actuator_ids: # Assumindo que mapeiam para dof
-                try:
-                    qvel_adr = self.model.jnt_dofadr[joint_id]
-                    self.data.qvel[qvel_adr] = 0.0
-                except: pass
+            self.data.qvel[self.opp_wheel_qvel_adr] = 0.0
 
             self.data.ctrl[self.opp_arm_actuator_ids] = self.opp_commanded
             self.data.ctrl[self.opp_wheel_actuator_ids] = self.opp_wheel_command
@@ -418,6 +437,9 @@ class PunchArmEnv(gym.Env):
         self.max_arm_torque = 0.0
         self.previous_action = np.zeros(self.action_size, dtype=np.float64)
         self.previous_end_effector_pos = self.end_effector_pos.copy()
+        if self.multi_agent:
+            self.opp_max_windup_speed = 0.0
+            self.opp_previous_end_effector_pos = self.opp_end_effector_pos.copy()
         self.best_distance = self.distance_to_target
         return self.observation, self._info(
             distance=self.best_distance,
@@ -453,6 +475,12 @@ class PunchArmEnv(gym.Env):
         previous_punch_range = self.punch_range_distance
         previous_range_error = self._punch_range_error(previous_punch_range)
         previous_facing_score = self.facing_target_score
+
+        if self.multi_agent:
+            opp_start_pos = self.opp_end_effector_pos.copy()
+            opp_target_pos = self.hero_head_pos.copy()
+            opp_direction_to_target = _unit(opp_target_pos - opp_start_pos)
+            opp_previous_distance = self.opp_distance_to_target
 
         self.commanded += arm_action * self.max_command_speed * self.action_dt
         self.commanded = np.clip(self.commanded, JOINT_LOW, JOINT_HIGH)
@@ -529,6 +557,15 @@ class PunchArmEnv(gym.Env):
 
         if self.steps < 55 and previous_distance > 0.12:
             self.max_windup_speed = max(self.max_windup_speed, windup_speed)
+
+        if self.multi_agent:
+            opp_end_pos = self.opp_end_effector_pos.copy()
+            opp_end_velocity = (opp_end_pos - opp_start_pos) / self.action_dt
+            opp_forward_speed = float(np.dot(opp_end_velocity, opp_direction_to_target))
+            opp_windup_speed = max(-opp_forward_speed, 0.0)
+            if self.steps < 55 and opp_previous_distance > 0.12:
+                self.opp_max_windup_speed = max(self.opp_max_windup_speed, opp_windup_speed)
+            self.opp_previous_end_effector_pos = opp_end_pos
 
         reward = 0.0
         reward += 9.0 * progress
@@ -698,6 +735,18 @@ class PunchArmEnv(gym.Env):
         return self.data.site_xpos[self.end_effector_site_id].copy()
 
     @property
+    def opp_end_effector_pos(self):
+        return self.data.site_xpos[self.opp_end_effector_site_id].copy()
+
+    @property
+    def hero_head_pos(self):
+        return self.data.site_xpos[self.hero_head_site_id].copy()
+
+    @property
+    def opp_distance_to_target(self):
+        return _distance_to_sphere(self.opp_end_effector_pos, self.hero_head_pos, FACE_TARGET_RADIUS)
+
+    @property
     def punch_shoulder_pos(self):
         return self.data.xpos[self.punch_shoulder_body_id].copy()
 
@@ -791,57 +840,52 @@ class PunchArmEnv(gym.Env):
 
 
     def _get_opponent_observation(self):
-        """Calcula o vetor de observação (tamanho 26) para o Robô 2."""
-        # 1. Posições e Velocidades das Articulações (Braço e Rodas) do Oponente
+        """Observação do oponente (tamanho 26), espelhando exatamente a
+        propriedade `observation` do herói: mesmo sensor de câmara (mas
+        invertido, via `opponent_vision_target_pos`), mesma posição real da
+        mão (via `opponent_end_effector`), mesma velocidade real da mão, e o
+        mesmo wind-up real (não valores fixos/aproximados)."""
         opp_qpos = self.data.qpos[self.model.jnt_qposadr[self.opp_arm_joint_ids]]
         opp_qvel = self.data.qvel[self.model.jnt_dofadr[self.opp_arm_joint_ids]]
-        opp_wheel_vel = self.data.qvel[self.model.jnt_dofadr[self.opp_wheel_actuator_ids]] # Assumindo que wheel_actuator ids são mapeados para joints
-        
+        opp_wheel_vel = self.data.qvel[self.opp_wheel_qvel_adr]
+
         qpos_norm = (opp_qpos - JOINT_CENTER) / JOINT_HALF_RANGE
         command_norm = (self.opp_commanded - JOINT_CENTER) / JOINT_HALF_RANGE
         wheel_velocity_norm = opp_wheel_vel / MAX_WHEEL_SPEED
         wheel_command_norm = self.opp_wheel_command / MAX_WHEEL_SPEED
-        
-        # 2. Dados Relativos ao Alvo (O Alvo do Oponente é o Herói)
-        # O Herói está na posição do torso: self.torso_pos
-        # O Oponente está em: self.data.xpos[self.opp_torso_body_id]
-        hero_pos = self.torso_pos.copy()
-        opp_pos = self.data.xpos[self.opp_torso_body_id].copy()
-        
-        # Sensor Relativo: Um vetor muito simples entre oponente e herói
-        sensor_relative_pos = hero_pos - opp_pos
-        
-        # Para simplificar a perceção do Fantasma (uma vez que não estamos a usar a câmara real invertida)
-        # Assumimos a mão do oponente na sua base mais o alcance
-        opp_hand_pos = opp_pos + np.array([-0.3, 0, 0]) 
-        end_velocity = np.zeros(3) # Aproximação para manter o shape
-        
-        dist_to_hero = _norm(sensor_relative_pos)
-        
-        # Reconstruir o vetor exato de 26 valores que a rede neuronal PPO espera
-        obs = np.concatenate(
+
+        adr = self.model.sensor_adr[self.opp_vision_sensor_id]
+        dim = self.model.sensor_dim[self.opp_vision_sensor_id]
+        sensor_relative_pos = self.data.sensordata[adr : adr + dim].copy()
+
+        opp_hand_pos = self.opp_end_effector_pos
+        opp_end_velocity = (
+            opp_hand_pos - self.opp_previous_end_effector_pos
+        ) / max(self.action_dt, 1e-8)
+
+        dist_to_hero = self.opp_distance_to_target
+
+        return np.concatenate(
             [
                 qpos_norm,
                 0.15 * opp_qvel,
                 command_norm,
                 wheel_velocity_norm,
                 wheel_command_norm,
-                sensor_relative_pos / MAX_REACH, 
+                sensor_relative_pos / MAX_REACH,
                 opp_hand_pos / MAX_REACH,
-                0.20 * end_velocity,
+                0.20 * opp_end_velocity,
                 np.array(
                     [
                         dist_to_hero / MAX_REACH,
                         self.steps / self.episode_steps,
-                        0.0, # windup speed falso
+                        self.opp_max_windup_speed / 5.0,
                         1.0,
                     ],
                     dtype=np.float64,
                 ),
             ]
         ).astype(np.float32)
-        
-        return obs
 
     def _resolve_target_categories(self, category_names):
         if category_names is None:

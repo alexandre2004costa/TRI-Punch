@@ -58,6 +58,7 @@
         <geom name="head_geom" type="sphere" size=".09" contype="0" conaffinity="0"/>
         <camera name="egocentric" pos=".09 0 0" xyaxes="0 -1 0 .1 0 1" fovy="80"/>
         <site name="camera_lens" pos="0.09 0 0" size="0.01" rgba="0 1 0 1"/>
+        <site name="hero_head_site" pos="0 0 0" size="0.03" rgba="1 0.2 0.2 0.2"/>
       </body>
 
       <body name="waist_lower" pos="-.01 0 -.26">
@@ -230,5 +231,6 @@
 
   <sensor>
     <framepos name="vision_target_pos" objtype="site" objname="target_site" reftype="site" refname="camera_lens"/>
+    <framepos name="opponent_vision_target_pos" objtype="site" objname="hero_head_site" reftype="site" refname="opponent_camera_lens"/>
   </sensor>
 </mujoco>
