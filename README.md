@@ -212,6 +212,8 @@ Use `python watch_punch_policy.py --help` for the full CLI.
 - `--target-categories`, `--target-depths`, `--target-heights`, `--target-sides`: choose the same target buckets used for training.
 - `--target-speed-factor`: speed multiplier for moving targets during replay. `0` keeps the target static; `1.0` uses the default speed range; larger values move it faster. Default: `0.0`.
 - `--no-shuffle-target-categories`: keep replay order deterministic.
+- `--multi-agent`, `--defense-mode`, `--kamikaze`, `--opp-policy`: load the two-robot scene and pit `--policy` against a frozen `--opp-policy` checkpoint.
+- `--continuous`: keep simulating without resetting on hit or timeout, so both policies keep fighting instead of restarting each episode.
 
 Removed watch options:
 - `--control-mode`: replay is fixed to arm+wheels.
