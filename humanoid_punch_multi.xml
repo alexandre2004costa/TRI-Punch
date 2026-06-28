@@ -23,6 +23,19 @@
     <material name="wheel_mat" rgba="0.06 0.06 0.06 1"/>
     <material name="chassis_mat" rgba="0.18 0.20 0.22 1"/>
     <material name="strut_mat" rgba="0.38 0.38 0.38 1"/>
+
+    <texture name="bench" type="2d" builtin="checker" width="256" height="256" rgb1=".22 .26 .32" rgb2=".26 .30 .36"/>
+    <material name="bench_mat" texture="bench" texrepeat="6 1" texuniform="true" reflectance=".05" rgba="1 1 1 1"/>
+    <material name="fan_red_mat" rgba="0.55 0.16 0.16 1"/>
+    <material name="fan_gold_mat" rgba="0.62 0.50 0.12 1"/>
+    <material name="fan_teal_mat" rgba="0.14 0.42 0.42 1"/>
+    <material name="canvas_mat" rgba="0.12 0.22 0.46 1" reflectance=".05"/>
+    <material name="post_mat" rgba="0.40 0.06 0.06 1" reflectance=".1"/>
+    <material name="rope_blue_mat" rgba="0.15 0.25 0.55 1"/>
+    <material name="rope_white_mat" rgba="0.85 0.85 0.80 1"/>
+    <material name="rope_red_mat" rgba="0.65 0.10 0.10 1"/>
+    <material name="bag_mat" rgba="0.32 0.16 0.10 1"/>
+    <material name="bag_strap_mat" rgba="0.15 0.15 0.15 1"/>
   </asset>
 
   <default>
@@ -46,6 +59,215 @@
   <worldbody>
     <geom name="floor" pos="0 0 -1.285" size="0 0 .05" type="plane" material="grid" condim="3" contype="4" conaffinity="4" friction="1 0.005 0.0001"/>
     <light name="top" pos="0.5 0 2"/>
+    <light name="spotlight" mode="targetbodycom" target="torso" diffuse=".8 .8 .8" specular="0.3 0.3 0.3" pos="0 -6 4" cutoff="30"/>
+
+    <!-- Decorative-only room dressing, ported from humanoid_punch.xml's boxing
+         ring so duel replays look the same: contype/conaffinity="0" so these
+         never participate in collisions and have zero effect on training. -->
+    <light name="corner_nw" pos="-2.9 2.9 1.3" dir="0.4 -0.4 -1" diffuse=".5 .5 .55" specular=".1 .1 .1" castshadow="false"/>
+    <light name="corner_ne" pos="2.9 2.9 1.3" dir="-0.4 -0.4 -1" diffuse=".5 .5 .55" specular=".1 .1 .1" castshadow="false"/>
+    <light name="corner_sw" pos="-2.9 -2.9 1.3" dir="0.4 0.4 -1" diffuse=".5 .5 .55" specular=".1 .1 .1" castshadow="false"/>
+    <light name="corner_se" pos="2.9 -2.9 1.3" dir="-0.4 0.4 -1" diffuse=".5 .5 .55" specular=".1 .1 .1" castshadow="false"/>
+
+    <!-- Stadium bleachers + simple crowd dummies, same contype/conaffinity="0"
+         rule as everything else in this section: purely cosmetic. -->
+    <geom name="bench_north_0" type="box" pos="0 2.3 -1.135" size="2.0 0.3 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_north_1" type="box" pos="0 2.9 -0.735" size="2.0 0.3 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_north_2" type="box" pos="0 3.5 -0.335" size="2.0 0.3 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_south_0" type="box" pos="0 -2.3 -1.135" size="2.0 0.3 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_south_1" type="box" pos="0 -2.9 -0.735" size="2.0 0.3 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_south_2" type="box" pos="0 -3.5 -0.335" size="2.0 0.3 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_east_0" type="box" pos="2.3 0 -1.135" size="0.3 2.0 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_east_1" type="box" pos="2.9 0 -0.735" size="0.3 2.0 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_east_2" type="box" pos="3.5 0 -0.335" size="0.3 2.0 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_west_0" type="box" pos="-2.3 0 -1.135" size="0.3 2.0 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_west_1" type="box" pos="-2.9 0 -0.735" size="0.3 2.0 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+    <geom name="bench_west_2" type="box" pos="-3.5 0 -0.335" size="0.3 2.0 0.05" material="bench_mat" contype="0" conaffinity="0"/>
+
+    <body name="spectator_north_0_0" pos="-0.6 2.3 -1.085">
+      <geom name="spectator_north_0_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_0_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_0_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_0_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_north_0_1" pos="0.6 2.3 -1.085">
+      <geom name="spectator_north_0_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_0_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_0_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_0_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_north_1_0" pos="-0.6 2.9 -0.685">
+      <geom name="spectator_north_1_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_1_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_1_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_1_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_north_1_1" pos="0.6 2.9 -0.685">
+      <geom name="spectator_north_1_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_1_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_1_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_1_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_north_2_0" pos="-0.6 3.5 -0.285">
+      <geom name="spectator_north_2_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_2_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_2_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_2_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_north_2_1" pos="0.6 3.5 -0.285">
+      <geom name="spectator_north_2_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_2_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_2_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_north_2_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_south_0_0" pos="-0.6 -2.3 -1.085">
+      <geom name="spectator_south_0_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_0_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_0_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_0_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_south_0_1" pos="0.6 -2.3 -1.085">
+      <geom name="spectator_south_0_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_0_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_0_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_0_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_south_1_0" pos="-0.6 -2.9 -0.685">
+      <geom name="spectator_south_1_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_1_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_1_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_1_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_south_1_1" pos="0.6 -2.9 -0.685">
+      <geom name="spectator_south_1_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_1_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_1_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_1_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_south_2_0" pos="-0.6 -3.5 -0.285">
+      <geom name="spectator_south_2_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_2_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_2_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_2_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_south_2_1" pos="0.6 -3.5 -0.285">
+      <geom name="spectator_south_2_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_2_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_2_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_south_2_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_east_0_0" pos="2.3 -0.6 -1.085">
+      <geom name="spectator_east_0_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_0_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_0_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_0_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_east_0_1" pos="2.3 0.6 -1.085">
+      <geom name="spectator_east_0_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_0_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_0_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_0_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_east_1_0" pos="2.9 -0.6 -0.685">
+      <geom name="spectator_east_1_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_1_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_1_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_1_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_east_1_1" pos="2.9 0.6 -0.685">
+      <geom name="spectator_east_1_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_1_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_1_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_1_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_east_2_0" pos="3.5 -0.6 -0.285">
+      <geom name="spectator_east_2_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_2_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_2_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_2_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_east_2_1" pos="3.5 0.6 -0.285">
+      <geom name="spectator_east_2_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_2_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_2_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_east_2_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_west_0_0" pos="-2.3 -0.6 -1.085">
+      <geom name="spectator_west_0_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_0_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_0_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_0_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_west_0_1" pos="-2.3 0.6 -1.085">
+      <geom name="spectator_west_0_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_0_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_0_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_0_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_west_1_0" pos="-2.9 -0.6 -0.685">
+      <geom name="spectator_west_1_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_1_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_1_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_1_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_west_1_1" pos="-2.9 0.6 -0.685">
+      <geom name="spectator_west_1_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_1_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_1_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_1_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_red_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_west_2_0" pos="-3.5 -0.6 -0.285">
+      <geom name="spectator_west_2_0_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_2_0_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_2_0_arm_l" type="capsule" fromto="0.08 0 0.28 0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_2_0_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_gold_mat" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spectator_west_2_1" pos="-3.5 0.6 -0.285">
+      <geom name="spectator_west_2_1_torso" type="capsule" fromto="0 0 0.05 0 0 0.30" size="0.10" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_2_1_head" type="sphere" pos="0 0 0.42" size="0.09" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_2_1_arm_r" type="capsule" fromto="-0.08 0 0.28 -0.20 0 0.58" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+      <geom name="spectator_west_2_1_arm_l" type="capsule" fromto="0.08 0 0.25 0.14 0 0.05" size="0.035" material="fan_teal_mat" contype="0" conaffinity="0"/>
+    </body>
+
+    <!-- Boxing ring dressing, nested inside the outer room walls. Same
+         contype/conaffinity="0" rule as the room above: purely cosmetic,
+         the robots can drive straight through the ropes with no physics
+         effect. Ring half-extent (1.8) stays bigger than the play arena
+         so the action never visually pokes through the ropes. -->
+    <geom name="ring_canvas" type="box" pos="0 0 -1.279" size="1.8 1.8 0.005" material="canvas_mat" contype="0" conaffinity="0"/>
+
+    <geom name="ring_post_ne" type="cylinder" fromto="1.8 1.8 -1.285 1.8 1.8 -0.285" size="0.035" material="post_mat" contype="0" conaffinity="0"/>
+    <geom name="ring_post_nw" type="cylinder" fromto="-1.8 1.8 -1.285 -1.8 1.8 -0.285" size="0.035" material="post_mat" contype="0" conaffinity="0"/>
+    <geom name="ring_post_se" type="cylinder" fromto="1.8 -1.8 -1.285 1.8 -1.8 -0.285" size="0.035" material="post_mat" contype="0" conaffinity="0"/>
+    <geom name="ring_post_sw" type="cylinder" fromto="-1.8 -1.8 -1.285 -1.8 -1.8 -0.285" size="0.035" material="post_mat" contype="0" conaffinity="0"/>
+    <geom name="ring_post_cap_ne" type="sphere" pos="1.8 1.8 -0.265" size="0.05" material="rope_white_mat" contype="0" conaffinity="0"/>
+    <geom name="ring_post_cap_nw" type="sphere" pos="-1.8 1.8 -0.265" size="0.05" material="rope_white_mat" contype="0" conaffinity="0"/>
+    <geom name="ring_post_cap_se" type="sphere" pos="1.8 -1.8 -0.265" size="0.05" material="rope_white_mat" contype="0" conaffinity="0"/>
+    <geom name="ring_post_cap_sw" type="sphere" pos="-1.8 -1.8 -0.265" size="0.05" material="rope_white_mat" contype="0" conaffinity="0"/>
+
+    <geom name="rope_blue_n" type="capsule" fromto="-1.8 1.8 -1.005 1.8 1.8 -1.005" size="0.018" material="rope_blue_mat" contype="0" conaffinity="0"/>
+    <geom name="rope_blue_s" type="capsule" fromto="-1.8 -1.8 -1.005 1.8 -1.8 -1.005" size="0.018" material="rope_blue_mat" contype="0" conaffinity="0"/>
+    <geom name="rope_blue_e" type="capsule" fromto="1.8 -1.8 -1.005 1.8 1.8 -1.005" size="0.018" material="rope_blue_mat" contype="0" conaffinity="0"/>
+    <geom name="rope_blue_w" type="capsule" fromto="-1.8 -1.8 -1.005 -1.8 1.8 -1.005" size="0.018" material="rope_blue_mat" contype="0" conaffinity="0"/>
+
+    <geom name="rope_white_n" type="capsule" fromto="-1.8 1.8 -0.735 1.8 1.8 -0.735" size="0.018" material="rope_white_mat" contype="0" conaffinity="0"/>
+    <geom name="rope_white_s" type="capsule" fromto="-1.8 -1.8 -0.735 1.8 -1.8 -0.735" size="0.018" material="rope_white_mat" contype="0" conaffinity="0"/>
+    <geom name="rope_white_e" type="capsule" fromto="1.8 -1.8 -0.735 1.8 1.8 -0.735" size="0.018" material="rope_white_mat" contype="0" conaffinity="0"/>
+    <geom name="rope_white_w" type="capsule" fromto="-1.8 -1.8 -0.735 -1.8 1.8 -0.735" size="0.018" material="rope_white_mat" contype="0" conaffinity="0"/>
+
+    <geom name="rope_red_n" type="capsule" fromto="-1.8 1.8 -0.465 1.8 1.8 -0.465" size="0.018" material="rope_red_mat" contype="0" conaffinity="0"/>
+    <geom name="rope_red_s" type="capsule" fromto="-1.8 -1.8 -0.465 1.8 -1.8 -0.465" size="0.018" material="rope_red_mat" contype="0" conaffinity="0"/>
+    <geom name="rope_red_e" type="capsule" fromto="1.8 -1.8 -0.465 1.8 1.8 -0.465" size="0.018" material="rope_red_mat" contype="0" conaffinity="0"/>
+    <geom name="rope_red_w" type="capsule" fromto="-1.8 -1.8 -0.465 -1.8 1.8 -0.465" size="0.018" material="rope_red_mat" contype="0" conaffinity="0"/>
+
+    <!-- Heavy bags mounted on brackets coming off the NE/SW ring posts. -->
+    <geom name="heavy_bag_ne_bracket" type="capsule" fromto="1.8 1.8 -0.35 2.154 2.154 -0.35" size="0.025" material="bag_strap_mat" contype="0" conaffinity="0"/>
+    <geom name="heavy_bag_ne_strap" type="capsule" fromto="2.154 2.154 -0.35 2.154 2.154 -0.50" size="0.02" material="bag_strap_mat" contype="0" conaffinity="0"/>
+    <geom name="heavy_bag_ne" type="capsule" fromto="2.154 2.154 -0.50 2.154 2.154 -1.25" size="0.18" material="bag_mat" contype="0" conaffinity="0"/>
+
+    <geom name="heavy_bag_sw_bracket" type="capsule" fromto="-1.8 -1.8 -0.35 -2.154 -2.154 -0.35" size="0.025" material="bag_strap_mat" contype="0" conaffinity="0"/>
+    <geom name="heavy_bag_sw_strap" type="capsule" fromto="-2.154 -2.154 -0.35 -2.154 -2.154 -0.50" size="0.02" material="bag_strap_mat" contype="0" conaffinity="0"/>
+    <geom name="heavy_bag_sw" type="capsule" fromto="-2.154 -2.154 -0.50 -2.154 -2.154 -1.25" size="0.18" material="bag_mat" contype="0" conaffinity="0"/>
 
     <body name="torso" pos="0 0.17 -0.06">
       <freejoint name="root"/>
