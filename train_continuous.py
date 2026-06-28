@@ -21,6 +21,7 @@ from continuous_punch_env import (
     TARGET_DEPTH_BANDS,
     TARGET_HEIGHT_BANDS,
     TARGET_SIDE_BANDS,
+    TARGET_TIMEOUT_STEPS,
     PunchArmEnv,
     filter_target_category_names,
     target_category_names,
@@ -188,6 +189,7 @@ def make_env(args, rank=0):
             control_mode=CONTROL_MODE,
             seed=args.seed + rank if args.seed is not None else None,
             post_hit_recovery_steps=args.post_hit_recovery_steps,
+            target_timeout_steps=args.target_timeout_steps,
         )
 
     return _init
@@ -558,6 +560,16 @@ def parse_args():
         "from observation and the only reward is for bringing the arm back "
         "to LOW_GUARD_POSE. 0 disables this and goes target-live immediately, "
         f"matching the old behavior. Default: {POST_HIT_RECOVERY_STEPS}",
+    )
+    parser.add_argument(
+        "--target-timeout-steps",
+        type=int,
+        default=TARGET_TIMEOUT_STEPS,
+        help="Live (non-recovery) env steps to let a target sit unhit before "
+        "it gives up and relocates on its own, the same as Stage 0-2's "
+        "per-attempt episode timeout used to. Avoids burning the rest of a "
+        "long continuous episode stuck on one unsolved placement. 0 disables "
+        f"it, matching the old unlimited behavior. Default: {TARGET_TIMEOUT_STEPS}",
     )
 
     parser.add_argument("--hidden-size", type=int, default=64)

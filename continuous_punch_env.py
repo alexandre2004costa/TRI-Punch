@@ -51,6 +51,14 @@ MAX_FORCE_REWARD = 600.0
 # During this blackout the policy can't see the target (observation masked)
 # and is instead rewarded for bringing the arm back to guard.
 POST_HIT_RECOVERY_STEPS = 25
+# Stage 0-2's single-attempt episodes always had a hard step limit on a single
+# target (a miss just timed out the episode); continuous sparring dropped that
+# entirely, so a target the policy can't currently solve could otherwise sit
+# there, untouched, for the rest of a long episode. This reinstates the same
+# idea as a per-target give-up: after this many live (non-recovery) steps
+# without a hit, the target relocates exactly as if it had been hit, just
+# without the reward/total_hits bookkeeping a real hit gets. 0 disables it.
+TARGET_TIMEOUT_STEPS = 150
 RECOVERY_GUARD_MAX_ERROR = 1.2
 # progress_coef lower than the normal target-chase's 12.0 (and reward_coef
 # raised) on purpose: rewarding raw speed-of-closing as heavily as punching
@@ -194,6 +202,9 @@ class PunchArmEnv(gym.Env):
         post_hit_recovery_steps > 0, each hit is followed by that many steps
         where the new target is hidden from observation and the only reward
         is for returning the arm to LOW_GUARD_POSE, before it goes live again.
+        If target_timeout_steps > 0, a target that goes unhit for that many
+        live steps also relocates, the same as a hit would, but without any
+        reward or total_hits credit - a bookkeeping give-up, not a score.
     """
 
     metadata = {"render_modes": []}
@@ -214,6 +225,7 @@ class PunchArmEnv(gym.Env):
         seed=None,
         continuous_play=False,
         post_hit_recovery_steps=0,
+        target_timeout_steps=0,
     ):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
@@ -231,6 +243,12 @@ class PunchArmEnv(gym.Env):
         # distribution is untouched.
         self.post_hit_recovery_steps = max(0, int(post_hit_recovery_steps))
         self.recovery_steps_remaining = 0
+        # 0 reproduces the old behavior exactly (a target sits untouched for
+        # as long as the policy fails to hit it) - this is a pure environment-
+        # dynamics change, not an observation/action change, so it's safe to
+        # turn on for any existing checkpoint without retraining.
+        self.target_timeout_steps = max(0, int(target_timeout_steps))
+        self.live_steps_since_target = 0
         self.frame_skip = frame_skip
         self.randomize_target = randomize_target
         if moving_target and target_speed_factor <= 0.0:
@@ -412,6 +430,7 @@ class PunchArmEnv(gym.Env):
 
         self.steps = 0
         self.steps_since_target = 0
+        self.live_steps_since_target = 0
         self.recovery_steps_remaining = 0
         self.max_windup_speed = 0.0
         self.max_contact_force = 0.0
@@ -561,6 +580,7 @@ class PunchArmEnv(gym.Env):
         timed_out = (not self.continuous_play) and self.steps >= self.episode_steps
         terminated = False  # <-- NEVER END ON HIT
         truncated = timed_out
+        target_gave_up = False
 
         if hit:
             # Check if the robot actually threw a punch, or just lazily touched it
@@ -590,26 +610,24 @@ class PunchArmEnv(gym.Env):
                 reward -= 15.0 
 
             # --- CONTINUOUS SPARRING RESPAWN LOGIC ---
-            # Teleport the target away regardless, so the robot can't just rest 
+            # Teleport the target away regardless, so the robot can't just rest
             # its hand on the target to farm points or avoid penalties.
-            new_target = self._ensure_target_clearance(self._sample_target())
-            self.model.body_pos[self.target_body_id, :3] = self._clamp_target(new_target)
-            self._reset_target_motion()
-            
-            mujoco.mj_forward(self.model, self.data)
+            self._relocate_target(enter_recovery=self.post_hit_recovery_steps > 0)
 
-            # Reset trackers for the next punch
-            self.max_windup_speed = 0.0
-            self.max_contact_force = 0.0
-            self.best_distance = float('inf')
-            if self.post_hit_recovery_steps > 0:
-                # The new target is already placed above, but it stays "not
-                # live" (hidden from observation, no hit detection) until the
-                # recovery blackout ends - see _recovery_step.
-                self.recovery_steps_remaining = self.post_hit_recovery_steps
-            else:
-                self.steps_since_target = 0
-
+        else:
+            self.live_steps_since_target += 1
+            if (
+                self.target_timeout_steps > 0
+                and self.live_steps_since_target >= self.target_timeout_steps
+            ):
+                # Mirrors what Stage 0-2's per-attempt episode timeout used to
+                # do: give up on a target the policy isn't reaching and move
+                # on, instead of burning the rest of a long continuous episode
+                # stuck on one unsolved placement. No reward or total_hits
+                # credit, unlike a real hit - this is strictly a bookkeeping
+                # give-up, not a scored outcome.
+                target_gave_up = True
+                self._relocate_target(enter_recovery=False)
 
         self.best_distance = min(self.best_distance, distance)
         self.previous_end_effector_pos = end_pos
@@ -624,6 +642,7 @@ class PunchArmEnv(gym.Env):
             timed_out=timed_out,
         )
         info["recovering"] = False
+        info["target_gave_up"] = target_gave_up
         info["action_delta_norm"] = float(np.linalg.norm(action_delta))
         info["arm_qvel_step"] = arm_qvel.copy()
         info["arm_qvel_max_step"] = float(arm_qvel_abs.max())
@@ -716,6 +735,7 @@ class PunchArmEnv(gym.Env):
             timed_out=timed_out,
         )
         info["recovering"] = True
+        info["target_gave_up"] = False
         info["recovery_steps_remaining"] = self.recovery_steps_remaining
         info["guard_error"] = guard_error
         info["action_delta_norm"] = float(np.linalg.norm(action_delta))
@@ -773,6 +793,47 @@ class PunchArmEnv(gym.Env):
             * self.arm_actuator_force_limit.copy(),
             "total_hits": self.total_hits,
         }
+
+    def _relocate_target(self, enter_recovery):
+        """Teleport to the next target in sequence and reset per-attempt trackers.
+
+        Shared by the real hit path in `step()` and `force_next_target()`, which
+        evaluation harnesses use to give up on an attempt the policy is stuck on
+        without faking a hit that never happened.
+        """
+        new_target = self._ensure_target_clearance(self._sample_target())
+        self.model.body_pos[self.target_body_id, :3] = self._clamp_target(new_target)
+        self._reset_target_motion()
+
+        mujoco.mj_forward(self.model, self.data)
+
+        self.max_windup_speed = 0.0
+        self.max_contact_force = 0.0
+        self.best_distance = float('inf')
+        # Reset regardless of enter_recovery: during recovery this counter
+        # simply doesn't move (only the live, non-recovery step() body
+        # increments it), so it's already sitting at 0 once the target goes
+        # live again.
+        self.live_steps_since_target = 0
+        if enter_recovery:
+            # The new target is already placed above, but it stays "not
+            # live" (hidden from observation, no hit detection) until the
+            # recovery blackout ends - see _recovery_step.
+            self.recovery_steps_remaining = self.post_hit_recovery_steps
+        else:
+            self.steps_since_target = 0
+
+    def force_next_target(self):
+        """Give up on the current target and relocate to the next one in sequence.
+
+        The env only ever advances on contact, so an evaluation harness that
+        bounds how long a single attempt may run needs an explicit way to move
+        on after a timeout. Never enters the post-hit recovery phase, since
+        nothing was actually hit. Caller must refresh its observation after
+        calling this (no env.step() runs here, so self.observation won't
+        reflect the new target until read again).
+        """
+        self._relocate_target(enter_recovery=False)
 
     def _target_contact(self):
         contact_hit = False

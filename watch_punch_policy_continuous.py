@@ -13,6 +13,7 @@ from continuous_punch_env import (
     TARGET_DEPTH_BANDS,
     TARGET_HEIGHT_BANDS,
     TARGET_SIDE_BANDS,
+    TARGET_TIMEOUT_STEPS,
     WHEEL_STOP,
     PunchArmEnv,
     filter_target_category_names,
@@ -180,6 +181,7 @@ def run(args):
         seed=args.seed,
         continuous_play=True,
         post_hit_recovery_steps=args.post_hit_recovery_steps,
+        target_timeout_steps=args.target_timeout_steps,
     )
     try:
         model = PPO.load(args.policy, env=env)
@@ -201,6 +203,7 @@ def run(args):
         f"  Playback slowdown: {args.slowdown:.2f}x.\n"
         "  Session: continuous — runs forever, never resets.\n"
         f"  Post-hit recovery: {'off' if args.post_hit_recovery_steps <= 0 else f'{args.post_hit_recovery_steps} steps'}.\n"
+        f"  Per-target timeout: {'off' if args.target_timeout_steps <= 0 else f'{args.target_timeout_steps} steps'}.\n"
     )
     print_episode_start(reset_info)
 
@@ -212,6 +215,7 @@ def run(args):
             # position would bake that offset in twice when reassigned back
             # into body_pos below.
             pre_step_target_pos = env.model.body_pos[env.target_body_id, :3].copy()
+            pre_step_category = env.current_target_category
             action, _ = model.predict(obs, deterministic=True)
             obs, _, _, _, info = env.step(action)
             viewer.sync()
@@ -220,7 +224,7 @@ def run(args):
             if info.get("hit", False):
                 print(
                     f"PUNCH HIT #{info.get('total_hits', 1)}! "
-                    f"(category {info.get('target_category', 'unknown')}, "
+                    f"(category {pre_step_category}, "
                     f"impact speed {info['impact_speed']:.2f} m/s, "
                     f"wind-up speed {info['max_windup_speed']:.2f} m/s)."
                 )
@@ -247,6 +251,14 @@ def run(args):
                 # on the env also means it never truncates on its own, so this
                 # session keeps running — robot pose and combo count persist
                 # across hits — until the viewer window is closed.
+            elif info.get("target_gave_up", False):
+                # The target already relocated inside env.step() above with
+                # no throw-away animation (nothing was hit), so the frame just
+                # synced shows the new target directly.
+                print(
+                    f"Gave up on {pre_step_category} after "
+                    f"{args.target_timeout_steps} steps; moving on."
+                )
 
             elapsed = time.time() - step_start
             frame_time = env.action_dt * args.slowdown
@@ -295,6 +307,17 @@ def build_parser():
         "automatically for a model's *final* save, but not for individual "
         f"numbered checkpoints, which have no sidecar of their own. ({POST_HIT_RECOVERY_STEPS} "
         "is train_continuous.py's current default.)",
+    )
+    parser.add_argument(
+        "--target-timeout-steps",
+        type=int,
+        default=TARGET_TIMEOUT_STEPS,
+        help="Live (non-recovery) steps to let a target sit unhit before it "
+        "gives up and relocates on its own, so a stuck policy doesn't just "
+        "stare at the same target forever during replay. Unlike recovery "
+        "steps, this only changes env dynamics (not observation/action "
+        "space), so it's safe for any checkpoint regardless of training era. "
+        f"0 disables it. Default: {TARGET_TIMEOUT_STEPS}",
     )
     parser.add_argument(
         "--recovery-pause",

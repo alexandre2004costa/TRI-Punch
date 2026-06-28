@@ -24,6 +24,7 @@ ENV_SHAPING_KEYS = (
     "target_speed_factor",
     "shuffle_target_categories",
     "post_hit_recovery_steps",
+    "target_timeout_steps",
 )
 
 
