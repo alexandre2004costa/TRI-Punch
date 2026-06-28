@@ -156,22 +156,23 @@ class PunchArmEnv(gym.Env):
         seed=None,
         kamikaze=False, 
         defense_mode=False,
-        multi_agent=False
+        multi_agent=False,
+        opp_model_path=None  # <--- É OBRIGATÓRIO ADICIONAR ISTO AQUI!
     ):
-        # 1. Guarda a flag primeiro
         self.multi_agent = multi_agent
         
-        # 2. Carrega a IA do oponente de forma segura, garantindo que o caminho é uma string
         if self.multi_agent:
             from stable_baselines3 import PPO
             import os
-            # Usar os.path.join para evitar confusões com o objeto Path do pathlib
-            opp_model_file = os.path.join(str(ROOT), "models", "different_targets.zip")
-            if not os.path.exists(opp_model_file):
-                 print(f"[AVISO] O modelo {opp_model_file} não foi encontrado. O Oponente não se vai mexer.")
+            
+            if opp_model_path is None:
+                opp_model_path = os.path.join(str(ROOT), "models", "different_targets.zip")
+                
+            if not os.path.exists(opp_model_path):
+                 print(f"[AVISO] O modelo {opp_model_path} não foi encontrado.")
                  self.opponent_policy = None
             else:
-                 self.opponent_policy = PPO.load(opp_model_file, device="cpu")
+                 self.opponent_policy = PPO.load(opp_model_path, device="cpu")
                  
         self.kamikaze = kamikaze
         self.defense_mode = defense_mode
@@ -383,12 +384,20 @@ class PunchArmEnv(gym.Env):
         if self.multi_agent:
             self.opp_commanded = LOW_GUARD_POSE.copy()
             self.opp_wheel_command = WHEEL_STOP.copy()
-            # Ajustar posições iniciais das juntas do oponente
-            for i, joint_id in enumerate(self.opp_arm_joint_ids):
-                adr = self.model.jnt_qposadr[joint_id]
-                self.data.qpos[adr] = LOW_GUARD_POSE[i]
             
-            # Reset dos motores do oponente
+            # Reset suave das juntas e velocidades do oponente
+            for i, joint_id in enumerate(self.opp_arm_joint_ids):
+                qpos_adr = self.model.jnt_qposadr[joint_id]
+                qvel_adr = self.model.jnt_dofadr[joint_id]
+                self.data.qpos[qpos_adr] = LOW_GUARD_POSE[i]
+                self.data.qvel[qvel_adr] = 0.0
+                
+            for joint_id in self.opp_wheel_actuator_ids: # Assumindo que mapeiam para dof
+                try:
+                    qvel_adr = self.model.jnt_dofadr[joint_id]
+                    self.data.qvel[qvel_adr] = 0.0
+                except: pass
+
             self.data.ctrl[self.opp_arm_actuator_ids] = self.opp_commanded
             self.data.ctrl[self.opp_wheel_actuator_ids] = self.opp_wheel_command
 

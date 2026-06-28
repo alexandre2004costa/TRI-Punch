@@ -7,7 +7,7 @@ import mujoco.viewer
 import numpy as np
 from stable_baselines3 import PPO
 
-from punch_env2 import (
+from punch_env import (
     TARGET_DEPTH_BANDS,
     TARGET_HEIGHT_BANDS,
     TARGET_SIDE_BANDS,
@@ -135,7 +135,8 @@ def run(args):
         seed=args.seed,
         kamikaze=args.kamikaze,
         defense_mode=args.defense_mode,
-        multi_agent=args.multi_agent
+        multi_agent=args.multi_agent,
+        opp_model_path=args.opp_policy
     )
     try:
         model = PPO.load(args.policy, env=env)
@@ -286,6 +287,12 @@ def build_parser():
     parser.add_argument('--multi-agent', 
                         action='store_true', 
                         help='Ativa o modo de 2 robôs para Self-Play')
+    
+    parser.add_argument('--opp-policy', 
+                        type=str, 
+                        default=None, 
+                        help='Caminho para o modelo do adversário (ex: models/gen_7.zip)'
+                    )
     return parser
 
 
