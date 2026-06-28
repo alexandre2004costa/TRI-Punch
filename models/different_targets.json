@@ -1,6 +1,6 @@
 {
   "args": {
-    "batch_size": 256,
+    "batch_size": 8192,
     "checkpoint_freq": 20000,
     "clip_range": 0.2,
     "defense_mode": true,
@@ -10,16 +10,16 @@
     "eval_episodes": 10,
     "gae_lambda": 0.95,
     "gamma": 0.99,
-    "hidden_size": 64,
+    "hidden_size": 256,
     "kamikaze": false,
-    "learning_rate": 0.0003,
+    "learning_rate": 0.0002,
     "max_grad_norm": 0.5,
     "multi_agent": true,
     "n_epochs": 10,
-    "n_steps": 1024,
+    "n_steps": 2048,
     "new_model": false,
     "num_envs": 64,
-    "num_layers": 2,
+    "num_layers": 3,
     "output": "/data/02/up202208591/TRI/TRI-Punch/models/different_targets",
     "resume_from": null,
     "seed": 7,
@@ -38,17 +38,17 @@
   },
   "control_mode": "arm-wheels",
   "eval": {
-    "mean_reward": 109.3572006225586,
+    "mean_reward": -58.361083984375,
     "n_episodes": 10,
     "std_reward": 0.0
   },
   "frame_skip": 2,
   "git": {
-    "commit": "04be6c5bd5871d94f130699504b63fd63e81e160",
+    "commit": "04d41874dfc3bd75f66808ef061a4b72c6b6c616",
     "dirty": true
   },
   "model_path": "/data/02/up202208591/TRI/TRI-Punch/models/different_targets.zip",
-  "saved_at": "2026-06-28T04:28:10+00:00",
+  "saved_at": "2026-06-28T16:20:57+00:00",
   "schema_version": 1,
   "selected_target_categories": [
     "close_low_right",
@@ -79,5 +79,5 @@
     "far_top_middle",
     "far_top_left"
   ],
-  "total_trained_timesteps": 12271616
+  "total_trained_timesteps": 168497152
 }
