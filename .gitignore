@@ -1,4 +1,7 @@
 venv/
 .venv/
 __pycache__/
+*.out
+*.sh
 models/
+logs/

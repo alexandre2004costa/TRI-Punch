@@ -18,7 +18,16 @@ description.
 | [different_targets_backslap](different_targets_backslap.zip) | 2026-04-30 | ? | ? | Backslap variant: same per-area setup but the policy learned a backhand strike. Kept as a stylistic comparison. (Backfilled from commit `2ac734f`.) |
 | [different_targets_3](different_targets_3.zip) | 2026-05-06 | ~200k tries | ? | First model trained with the simplified post-restructure script. 200,000 tries, all categories, no smoothness penalties. (Backfilled from commit `8991cd9`.) |
 | [different_targets_4](different_targets_4.zip) | 2026-05-07 | ~50k tries | ? | First model with the real-robot safety / smoothness terms (action-rate, joint-velocity deadband, torque deadband). 50,000 tries. (Backfilled from commit `6adc593`.) |
-| [df3](df3.zip) · [meta](df3.json) | 2026-05-26 | 725k | 158.80 ± 80.54 | 16envs 27000tries on moving 1.1x targets |
+| [stage2_a_initial](stage2_a_initial.zip) · [meta](stage2_a_initial.json) | 2026-05-26 | 725k | 158.80 ± 80.54 | Stage 2: first checkpoint trained with the target-speed factor (moving targets), 16envs, ep=35. |
+| [stage2_b_scaled](stage2_b_scaled.zip) · [meta](stage2_b_scaled.json) | 2026-05-27 | 9.72M | 200.67 ± 54.41 | Stage 2: scaled up from stage2_a_initial, ep=120, antistretch (joint-extension) penalty added. |
+| [stage2_c_scaled_more](stage2_c_scaled_more.zip) · [meta](stage2_c_scaled_more.json) | 2026-05-28 | 19.76M | 204.72 ± 57.91 | Stage 2: further scaled training on the same ep=120 moving-target setup. |
+| [stage2_d_longer_episodes](stage2_d_longer_episodes.zip) · [meta](stage2_d_longer_episodes.json) | 2026-05-30 | 22.74M | 173.45 ± 26.24 | Stage 2: episode length extended to 150 steps to give more room to track a relocating target. |
+| [stage2_e_longer_episodes_scaled](stage2_e_longer_episodes_scaled.zip) · [meta](stage2_e_longer_episodes_scaled.json) | 2026-05-31 | 28.88M | 186.03 ± 18.91 | Stage 2: largest moving-target run, ep=150, range-progress reward term added. |
+| [stage3_a_long_episodes](stage3_a_long_episodes.zip) · [meta](stage3_a_long_episodes.json) | 2026-06-25 | 10.63M | 18802.57 ± 1022.57 | Stage 3: first continuous-sparring checkpoint (hit relocates target instead of ending episode), ep=1500. |
+| [stage3_b_arena_sampling](stage3_b_arena_sampling.zip) · [meta](stage3_b_arena_sampling.json) | 2026-06-26 | 23.88M | 4782.93 ± 1428.15 | Stage 3: shorter episodes (ep=600) with arena-style rejection-sampled target placement, resumed from stages A/B. |
+| [stage4_a_recovery_static](stage4_a_recovery_static.zip) · [meta](stage4_a_recovery_static.json) | 2026-06-27 | 6.83M | 2258.23 ± 249.76 | Stage 4: first checkpoint with the post-hit guard-recovery phase, static targets only, to isolate the guard-return behavior. |
+| [stage4_b_recovery_resumed_moving](stage4_b_recovery_resumed_moving.zip) · [meta](stage4_b_recovery_resumed_moving.json) | 2026-06-27 | 60.45M | 2527.61 ± 368.66 | Stage 4: resumed from stage4_a_recovery_static with moving targets restored, trained at much larger scale. |
+| [stage4_c_recovery_fresh_lowent](stage4_c_recovery_fresh_lowent.zip) · [meta](stage4_c_recovery_fresh_lowent.json) | 2026-06-27 | 60.01M | 1867.58 ± 289.97 | Stage 4: from-scratch restart under the same recovery mechanic with a lower entropy coefficient and fewer parallel environments. |
 <!-- END MODEL TABLE -->
 
 ## How to add a new entry

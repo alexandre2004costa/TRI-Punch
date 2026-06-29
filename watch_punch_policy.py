@@ -16,6 +16,7 @@ from punch_env import (
     target_category_names,
 )
 import sidecar as sidecar_utils
+from spawn_jitter import apply_spawn_jitter
 
 
 ROOT = Path(__file__).resolve().parent
@@ -23,6 +24,7 @@ MODELS_DIR = ROOT / "models"
 DEFAULT_POLICY = MODELS_DIR / "different_targets.zip"
 CONTROL_MODE = "arm-wheels"
 FRAME_SKIP = 2
+UNLIMITED_EPISODE_STEPS = 10**9
 
 
 def parse_target(text):
@@ -88,6 +90,23 @@ def selected_target_categories(args):
     )
 
 
+def format_hit_message(info, include_windup=True):
+    windup = (
+        f", wind-up speed {info['max_windup_speed']:.2f} m/s)."
+        if include_windup
+        else ")."
+    )
+    return (
+        "PUNCH HIT "
+        f"(category {info.get('target_category', 'unknown')}, "
+        f"impact speed {info['impact_speed']:.2f} m/s, "
+        f"impact force {info['impact_force']:.1f} N, "
+        f"punch range {info['punch_range']:.3f} m, "
+        f"facing {info['facing_alignment']:.2f}"
+        f"{windup}"
+    )
+
+
 def print_episode_start(info):
     target = info["target"]
     print(
@@ -122,8 +141,10 @@ def run(args):
     ):
         raise SystemExit("Target category filters only work with --target-mode categories.")
 
+    episode_steps = UNLIMITED_EPISODE_STEPS if args.no_episode_limit else args.episode_steps
+
     env = PunchArmEnv(
-        episode_steps=args.episode_steps,
+        episode_steps=episode_steps,
         frame_skip=FRAME_SKIP,
         randomize_target=args.target is None,
         target_speed_factor=args.target_speed_factor,
@@ -133,6 +154,10 @@ def run(args):
         target_categories=selected_target_categories(args),
         control_mode=CONTROL_MODE,
         seed=args.seed,
+        kamikaze=args.kamikaze,
+        defense_mode=args.defense_mode,
+        multi_agent=args.multi_agent,
+        opp_model_path=args.opp_policy
     )
     try:
         model = PPO.load(args.policy, env=env)
@@ -142,7 +167,10 @@ def run(args):
             "spaces. Train a new policy before replaying."
         ) from exc
     reset_options = {"target": args.target} if args.target is not None else None
+    jitter_rng = np.random.default_rng(args.seed)
     obs, reset_info = env.reset(seed=args.seed, options=reset_options)
+    apply_spawn_jitter(env, jitter_rng, args.position_jitter, args.yaw_jitter_deg)
+    obs = env.observation
 
     print(
         "Watching PPO punch policy\n"
@@ -152,8 +180,14 @@ def run(args):
         f"  Target movement: {'off' if args.target_speed_factor <= 0 else f'speed factor {args.target_speed_factor:.2f}'}.\n"
         "  Robot controls: arm + wheels.\n"
         f"  Playback slowdown: {args.slowdown:.2f}x.\n"
+        f"  Continuous mode: {'on (no reset on hit or timeout)' if args.continuous else 'off'}.\n"
+        f"  Spawn jitter: +/-{args.position_jitter:.3f} m, +/-{args.yaw_jitter_deg:.1f} deg.\n"
+        f"  Episode time limit: {'none' if args.no_episode_limit else f'{args.episode_steps} steps'}.\n"
     )
     print_episode_start(reset_info)
+
+    hit_active = False
+    timeout_announced = False
 
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
         while viewer.is_running():
@@ -162,18 +196,20 @@ def run(args):
             obs, _, terminated, truncated, info = env.step(action)
             viewer.sync()
 
-            if terminated:
-                print(
-                    "PUNCH HIT "
-                    f"(category {info.get('target_category', 'unknown')}, "
-                    f"impact speed {info['impact_speed']:.2f} m/s, "
-                    f"impact force {info['impact_force']:.1f} N, "
-                    f"punch range {info['punch_range']:.3f} m, "
-                    f"facing {info['facing_alignment']:.2f}, "
-                    f"wind-up speed {info['max_windup_speed']:.2f} m/s)."
-                )
+            if args.continuous:
+                if terminated and not hit_active:
+                    print(format_hit_message(info))
+                hit_active = terminated
+
+                if truncated and not timeout_announced:
+                    print("Episode step limit reached; continuing without reset (--continuous).")
+                timeout_announced = truncated
+            elif terminated:
+                print(format_hit_message(info))
                 time.sleep(0.7)
                 obs, reset_info = env.reset(options=reset_options)
+                apply_spawn_jitter(env, jitter_rng, args.position_jitter, args.yaw_jitter_deg)
+                obs = env.observation
                 print_episode_start(reset_info)
             elif truncated:
                 print(
@@ -184,6 +220,8 @@ def run(args):
                     f"  -> Facing: {info['facing_alignment']:.2f} | Punch Range: {info['punch_range']:.3f} m\n"
                 )
                 obs, reset_info = env.reset(options=reset_options)
+                apply_spawn_jitter(env, jitter_rng, args.position_jitter, args.yaw_jitter_deg)
+                obs = env.observation
                 print_episode_start(reset_info)
 
             elapsed = time.time() - step_start
@@ -270,6 +308,52 @@ def build_parser():
         default=0.0,
         help="Speed multiplier for moving targets. 0 keeps the target static; "
         "1.0 uses the default speed range; larger values move it faster. Default: 0.0",
+    )
+
+    parser.add_argument('--kamikaze', 
+                        action='store_true', 
+                        help='Faz o alvo perseguir o peito do robô')
+    
+    parser.add_argument('--defense-mode',
+                        action='store_true',
+                        help='Ativa penalizações de dano e recompensas de bloqueio')
+    
+    parser.add_argument('--multi-agent', 
+                        action='store_true', 
+                        help='Ativa o modo de 2 robôs para Self-Play')
+    
+    parser.add_argument('--opp-policy',
+                        type=str,
+                        default=None,
+                        help='Caminho para o modelo do adversário (ex: models/gen_7.zip)'
+                    )
+    parser.add_argument(
+        '--continuous',
+        action='store_true',
+        help='Keep simulating without resetting on hit or timeout, so both '
+        'policies keep fighting continuously (useful with --multi-agent).'
+    )
+    parser.add_argument(
+        "--position-jitter",
+        type=float,
+        default=0.0,
+        help="Max +/- meters to randomize each robot's starting x/y spawn position on every "
+        "reset, so repeated episodes between the same deterministic policies don't always "
+        "play out identically. 0 disables it. Try 0.05 for --multi-agent duels. Default: 0.0",
+    )
+    parser.add_argument(
+        "--yaw-jitter-deg",
+        type=float,
+        default=0.0,
+        help="Max +/- degrees to randomize each robot's starting yaw on every reset. "
+        "0 disables it. Try 15.0 for --multi-agent duels. Default: 0.0",
+    )
+    parser.add_argument(
+        "--no-episode-limit",
+        action="store_true",
+        help="Remove the episode step timeout, so the episode only ends on a hit "
+        "(or never, if combined with --continuous) instead of being cut off after "
+        "--episode-steps steps.",
     )
     return parser
 

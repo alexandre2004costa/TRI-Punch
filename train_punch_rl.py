@@ -15,7 +15,7 @@ from stable_baselines3.common.callbacks import BaseCallback, CallbackList, Check
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor
 
-from punch_env import (
+from punch_env2 import (
     TARGET_DEPTH_BANDS,
     TARGET_HEIGHT_BANDS,
     TARGET_SIDE_BANDS,
@@ -185,6 +185,9 @@ def make_env(args, rank=0):
             target_categories=selected_target_categories(args),
             control_mode=CONTROL_MODE,
             seed=args.seed + rank if args.seed is not None else None,
+            kamikaze=args.kamikaze,           
+            defense_mode=args.defense_mode,
+            multi_agent=args.multi_agent
         )
 
     return _init
@@ -478,7 +481,7 @@ def parse_args():
             "trains one balanced target pass; legacy mode trains until Space is pressed."
         ),
     )
-    parser.add_argument("--episode-steps", type=int, default=35)
+    parser.add_argument("--episode-steps", type=int, default=150)
     parser.add_argument(
         "--target-mode",
         choices=("categories", "legacy"),
@@ -585,6 +588,17 @@ def parse_args():
         default=4,
         help="Number of parallel environments. Default: 4",
     )
+    parser.add_argument('--kamikaze', 
+                        action='store_true', 
+                        help='Faz o alvo perseguir o peito do robô')
+    
+    parser.add_argument('--defense-mode', 
+                        action='store_true', 
+                        help='Ativa penalizações de dano e recompensas de bloqueio')
+    
+    parser.add_argument('--multi-agent', 
+                        action='store_true', 
+                        help='Ativa o modo de 2 robôs para Self-Play')
     return parser.parse_args()
 
 
