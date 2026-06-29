@@ -10,7 +10,8 @@ def plot_reward_from_log(file_path):
     
     with open(file_path, 'r', encoding='utf-8') as f:
         for line in f:
-            rew_match = re.search(r'ep_rew_mean\s*\|\s*([-\d\.]+)', line)
+            # Adicionámos o 'e', 'E' e '+' à lista de caracteres permitidos
+            rew_match = re.search(r'ep_rew_mean\s*\|\s*([-\d\.eE\+]+)', line)
             if rew_match:
                 current_reward = float(rew_match.group(1))
                 
@@ -57,5 +58,5 @@ def plot_reward_from_log(file_path):
     print("Gráfico guardado como 'grafico_reward_suavizado.png'")
 
 # Executa para o teu ficheiro
-nome_do_ficheiro = 'slurm_punch_3152.out'
+nome_do_ficheiro = 'slurm_punch_3150.out'
 plot_reward_from_log(nome_do_ficheiro)
