@@ -8,7 +8,7 @@ from statistics import mean, stdev
 import numpy as np
 from stable_baselines3 import PPO
 
-from punch_env2 import (
+from punch_env import (
     TARGET_DEPTH_BANDS,
     TARGET_HEIGHT_BANDS,
     TARGET_SIDE_BANDS,

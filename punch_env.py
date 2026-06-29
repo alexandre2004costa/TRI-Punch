@@ -4,7 +4,17 @@ import gymnasium as gym
 import mujoco
 import numpy as np
 from gymnasium import spaces
+import time
+import random
+import os
+import torch
 
+
+# Limitar drasticamente as threads do CPU para evitar o "Thread Thrashing"
+# quando tens dezenas de ambientes a correr em paralelo.
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+torch.set_num_threads(1)
 
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = ROOT / "humanoid_punch.xml"
@@ -143,7 +153,7 @@ class PunchArmEnv(gym.Env):
     def __init__(
         self,
         model_path=MODEL_PATH,
-        episode_steps=180,
+        episode_steps=1000,
         frame_skip=2,
         randomize_target=True,
         moving_target=False,
@@ -172,6 +182,11 @@ class PunchArmEnv(gym.Env):
                  print(f"[AVISO] O modelo {opp_model_path} não foi encontrado.")
                  self.opponent_policy = None
             else:
+                 # <--- ADICIONAR O SEMÁFORO AQUI --->
+                 # Faz os 64 ambientes esperarem um tempo aleatório entre 0 e 5 segundos
+                 # Assim carregam o ficheiro um de cada vez, sem encravar o disco/memória!
+                 time.sleep(random.uniform(0.1, 5.0))
+                 
                  self.opponent_policy = PPO.load(opp_model_path, device="cpu")
                  
         self.kamikaze = kamikaze
@@ -206,7 +221,7 @@ class PunchArmEnv(gym.Env):
             self.action_size += 2
         if self.control_torso:
             self.action_size += 1
-        self.observation_size = 26
+        self.observation_size = 29
         self.action_dt = self.model.opt.timestep * self.frame_skip
         self.max_command_speed = np.array([3.0, 5.0, 6.0], dtype=np.float64)
         self.action_space = spaces.Box(
@@ -294,6 +309,10 @@ class PunchArmEnv(gym.Env):
             
             # ATENÇÃO: No modo multi-agente, o "alvo" principal do Herói é a cabeça do Oponente!
             self.target_body_id = _name_id(self.model, mujoco.mjtObj.mjOBJ_BODY, "opponent_head")
+
+            self.opp_end_effector_site_id = mujoco.mj_name2id(
+                self.model, mujoco.mjtObj.mjOBJ_SITE, "opponent_end_effector"
+                )
             
         else:
             # Comportamento Clássico (Alvo Flutuante)
@@ -370,6 +389,8 @@ class PunchArmEnv(gym.Env):
         self.max_contact_force = 0.0
         self.max_arm_qvel = 0.0
         self.max_arm_torque = 0.0
+        self.hit_cooldown = 0
+        self.damage_cooldown = 0
         self.best_distance = float("inf")
         self.target_velocity = np.zeros(3, dtype=np.float64)
         self.current_target_category = "manual"
@@ -431,6 +452,8 @@ class PunchArmEnv(gym.Env):
         mujoco.mj_forward(self.model, self.data)
 
         self.steps = 0
+        self.hit_cooldown = 0
+        self.damage_cooldown = 0
         self.max_windup_speed = 0.0
         self.max_contact_force = 0.0
         self.max_arm_qvel = 0.0
@@ -484,7 +507,12 @@ class PunchArmEnv(gym.Env):
         self.left_commanded = np.clip(self.left_commanded, JOINT_LOW, JOINT_HIGH)
         self.data.ctrl[self.left_arm_actuator_ids] = self.left_commanded
 
-        self.wheel_command = wheel_action * MAX_WHEEL_SPEED
+        MAX_WHEEL_ACCEL = 15.0  # Limite máximo de aceleração por segundo
+        if not hasattr(self, 'wheel_command') or isinstance(self.wheel_command, (list, tuple)):
+            self.wheel_command = np.zeros(2) # Garantir que existe como array Numpy
+            
+        self.wheel_command += wheel_action * MAX_WHEEL_ACCEL * self.action_dt
+        self.wheel_command = np.clip(self.wheel_command, -MAX_WHEEL_SPEED, MAX_WHEEL_SPEED)
         self.torso_command += torso_action * MAX_TORSO_SPEED * self.action_dt
         self.torso_command = float(np.clip(self.torso_command, TORSO_LOW, TORSO_HIGH))
         self.data.ctrl[self.arm_actuator_ids] = self.commanded
@@ -506,15 +534,18 @@ class PunchArmEnv(gym.Env):
                 action_tuple, _ = self.opponent_policy.predict(opp_obs, deterministic=True)
                 opp_action = np.asarray(action_tuple, dtype=np.float64)
             else:
-                # Fallback: Se não houver modelo, movimentos espasmódicos
+                # Fallback: Se não houver modelo, movimentos espasmódicos (agora com 8 ações!)
                 opp_arm_action = self.rng.uniform(-0.6, 0.6, size=3)
+                opp_left_arm_action = self.rng.uniform(-0.6, 0.6, size=3) # Oponente agora também mexe o esquerdo
                 opp_wheel_action = self.rng.uniform(-0.3, 0.3, size=2)
-                opp_action = np.concatenate([opp_arm_action, opp_wheel_action])
+                opp_action = np.concatenate([opp_arm_action, opp_left_arm_action, opp_wheel_action])
 
             # Processar a ação do oponente
             opp_action = np.clip(opp_action, -1.0, 1.0)
             opp_arm_action = opp_action[0:3]
-            opp_wheel_action = opp_action[3:5] if self.control_wheels else WHEEL_STOP
+            opp_left_arm_action = opp_action[3:6]
+            # Extrair as rodas corretamente no índice 6 a 8
+            opp_wheel_action = opp_action[6:8] if self.control_wheels else WHEEL_STOP
 
             self.opp_commanded += opp_arm_action * self.max_command_speed * self.action_dt
             self.opp_commanded = np.clip(self.opp_commanded, JOINT_LOW, JOINT_HIGH)
@@ -537,6 +568,29 @@ class PunchArmEnv(gym.Env):
             contact_force = max(contact_force, step_contact_force)
 
         self.steps += 1
+
+        # ==========================================
+        # VERIFICAÇÃO DE SAÚDE DA FÍSICA (ANTI-EXPLOSÃO)
+        # ==========================================
+        # Deteta NaNs, Infs E valores gigantescos (velocidades > 1000 são fisicamente impossíveis)
+        qpos_is_bad = not np.isfinite(self.data.qpos).all() or np.max(np.abs(self.data.qpos)) > 1000.0
+        qvel_is_bad = not np.isfinite(self.data.qvel).all() or np.max(np.abs(self.data.qvel)) > 1000.0
+        
+        if qpos_is_bad or qvel_is_bad:
+            print("\n[🛡️ SEGURANÇA] Explosão Numérica evitada! A abortar ronda...", flush=True)
+            
+            # 1. Limpar a observação para não envenenar a rede neuronal
+            safe_obs = np.zeros(self.observation_size, dtype=np.float32)
+            
+            # 2. Penalidade controlada (em vez de -10 mil milhões, damos apenas -50)
+            safe_reward = -50.0 
+            
+            # 3. Forçar o fim do episódio IMEDIATO
+            terminated = True
+            truncated = True
+            safe_info = {"timed_out": True}
+            
+            return safe_obs, safe_reward, terminated, truncated, safe_info
 
         end_pos = self.end_effector_pos.copy()
         end_velocity = (end_pos - start_pos) / self.action_dt
@@ -594,15 +648,21 @@ class PunchArmEnv(gym.Env):
 
         self.max_contact_force = max(self.max_contact_force, contact_force)
 
+        # Atualizar os temporizadores de cooldown (se forem maiores que zero, subtrai 1)
+        if self.hit_cooldown > 0:
+            self.hit_cooldown -= 1
+        if self.damage_cooldown > 0:
+            self.damage_cooldown -= 1
+
         # Lógica Defensiva e Terminação
         hit = contact_hit
         body_damaged = self.defense_mode and body_hit
-        
+
         # Penalizamos o duplo KO (para evitar ataques suicidas)
         if hit and body_damaged:
-            hit = False # Ele não ganha os pontos do soco se levou pancada no corpo no mesmo frame!
-        
-        terminated = hit or body_damaged
+            hit = False 
+
+        terminated = False # O combate continua sempre!
         timed_out = self.steps >= self.episode_steps
         truncated = timed_out
 
@@ -611,25 +671,30 @@ class PunchArmEnv(gym.Env):
         if self.defense_mode and contact_force > 0 and not body_damaged and not hit:
             blocked = True
 
-        if body_damaged:
-            # A penalização tem de ser a pior coisa do mundo
+        # ---- NOVA LÓGICA COM COOLDOWN ----
+
+        # Só sofre a penalização se não estiver em cooldown
+        if body_damaged and self.damage_cooldown <= 0:
             reward -= 150.0  
+            self.damage_cooldown = 50  # Fica imune a novas penalizações drásticas por 50 steps
             
-        elif hit: 
-            # Recompensa por acerto limpo
-            reward += 30.0
-            reward += 10.0 * punch_speed # Reduzimos o peso da velocidade para ele não se atirar de cabeça
-            if punch_speed < MIN_PUNCH_SPEED:
-                reward -= 10.0
+        # Só ganha os pontos do soco se não estiver em cooldown
+        elif hit and self.hit_cooldown <= 0: 
+            if punch_speed >= MIN_PUNCH_SPEED:
+                reward += 30.0
+                reward += 10.0 * punch_speed 
+                self.hit_cooldown = 50  # Impede de ganhar pontos repetidos por deixar a luva encostada
+            else:
+                reward -= 5.0
+                self.hit_cooldown = 20  # Cooldown menor se foi apenas um esbarrão sem força
                 
         if self.defense_mode:
-            # Recompensa de "Sobrevivência Ativa": ganha pontos por estar perto do inimigo sem ser atingido
             if self.distance_to_target < 0.6:
                 reward += 0.2
-            
-            # Recompensa Massiva por Bloqueio: Intercetar o ataque com os braços
-            if blocked:
+                
+            if blocked and self.damage_cooldown <= 0: # Não faz spam de pontos de bloqueio
                 reward += 20.0
+                self.damage_cooldown = 30
 
         self.best_distance = min(self.best_distance, distance)
         self.previous_end_effector_pos = end_pos
@@ -806,6 +871,13 @@ class PunchArmEnv(gym.Env):
         wheel_velocity_norm = self.data.qvel[self.wheel_qvel_adr] / MAX_WHEEL_SPEED
         wheel_command_norm = self.wheel_command / MAX_WHEEL_SPEED
         
+        # 1. Descobrir onde está a mão do oponente
+        if self.multi_agent and self.opp_end_effector_site_id != -1:
+            opp_hand_pos = self.data.site_xpos[self.opp_end_effector_site_id].copy()
+        else:
+            # Fallback caso não seja multi-agent ou não encontre a mão
+            opp_hand_pos = np.zeros(3) 
+
         return np.concatenate(
             [
                 qpos_norm,
@@ -816,6 +888,8 @@ class PunchArmEnv(gym.Env):
                 sensor_relative_pos / MAX_REACH, 
                 self.end_effector_pos / MAX_REACH,
                 0.20 * end_velocity,
+                # 2. ADICIONAR A MÃO DO OPONENTE AQUI
+                opp_hand_pos / MAX_REACH, 
                 np.array(
                     [
                         self.distance_to_target / MAX_REACH,
@@ -850,14 +924,18 @@ class PunchArmEnv(gym.Env):
         # Sensor Relativo: Um vetor muito simples entre oponente e herói
         sensor_relative_pos = hero_pos - opp_pos
         
-        # Para simplificar a perceção do Fantasma (uma vez que não estamos a usar a câmara real invertida)
-        # Assumimos a mão do oponente na sua base mais o alcance
-        opp_hand_pos = opp_pos + np.array([-0.3, 0, 0]) 
-        end_velocity = np.zeros(3) # Aproximação para manter o shape
-        
+        # 1. CORRIGIR A MÃO DO OPONENTE: Usar a posição real
+        if self.opp_end_effector_site_id != -1:
+            opp_hand_pos = self.data.site_xpos[self.opp_end_effector_site_id].copy()
+        else:
+            opp_hand_pos = opp_pos + np.array([-0.3, 0, 0]) 
+
+        # 2. OBTER A MÃO DO HERÓI (O perigo real)
+        hero_hand_pos = self.end_effector_pos.copy()
+
+        end_velocity = np.zeros(3) 
         dist_to_hero = _norm(sensor_relative_pos)
         
-        # Reconstruir o vetor exato de 26 valores que a rede neuronal PPO espera
         obs = np.concatenate(
             [
                 qpos_norm,
@@ -868,11 +946,13 @@ class PunchArmEnv(gym.Env):
                 sensor_relative_pos / MAX_REACH, 
                 opp_hand_pos / MAX_REACH,
                 0.20 * end_velocity,
+                # 3. ADICIONAR A MÃO DO HERÓI AO ARRAY DO OPONENTE
+                hero_hand_pos / MAX_REACH,
                 np.array(
                     [
                         dist_to_hero / MAX_REACH,
                         self.steps / self.episode_steps,
-                        0.0, # windup speed falso
+                        0.0, 
                         1.0,
                     ],
                     dtype=np.float64,

@@ -211,18 +211,18 @@
   <actuator>
     <velocity name="wheel_left_vel" joint="wheel_left_joint" kv="10" ctrlrange="-10 10"/>
     <velocity name="wheel_right_vel" joint="wheel_right_joint" kv="10" ctrlrange="-10 10"/>
-    <position name="hold_shoulder1_left" joint="shoulder1_left" ctrlrange="-1.4835 1.0472" kp="180"/>
-    <position name="hold_shoulder2_left" joint="shoulder2_left" ctrlrange="-1.4835 1.0472" kp="180"/>
-    <position name="hold_elbow_left" joint="elbow_left" ctrlrange="-1.7453 0.8727" kp="160"/>
+    <position name="hold_shoulder1_left" joint="shoulder1_left" ctrlrange="-1.4835 1.0472" kp="180" forcelimited="true" forcerange="-150 150"/>
+    <position name="hold_shoulder2_left" joint="shoulder2_left" ctrlrange="-1.4835 1.0472" kp="180" forcelimited="true" forcerange="-150 150"/>
+    <position name="hold_elbow_left" joint="elbow_left" ctrlrange="-1.7453 0.8727" kp="160" forcelimited="true" forcerange="-150 150"/>
     <position name="shoulder_yaw_position" joint="shoulder_yaw" ctrlrange="-1.4835 1.0472" kp="80.0" forcelimited="true" forcerange="-120 120"/>
     <position name="joint1_position" joint="joint1" ctrlrange="-1.4835 1.0472" kp="120.0" forcelimited="true" forcerange="-180 180"/>
     <position name="joint2_position" joint="joint2" ctrlrange="-1.7453 0.8727" kp="120.0" forcelimited="true" forcerange="-140 140"/>
 
     <velocity name="opponent_wheel_left_vel" joint="opponent_wheel_left_joint" kv="10" ctrlrange="-10 10"/>
     <velocity name="opponent_wheel_right_vel" joint="opponent_wheel_right_joint" kv="10" ctrlrange="-10 10"/>
-    <position name="opponent_hold_shoulder1_left" joint="opponent_shoulder1_left" ctrlrange="-1.4835 1.0472" kp="180"/>
-    <position name="opponent_hold_shoulder2_left" joint="opponent_shoulder2_left" ctrlrange="-1.4835 1.0472" kp="180"/>
-    <position name="opponent_hold_elbow_left" joint="opponent_elbow_left" ctrlrange="-1.7453 0.8727" kp="160"/>
+    <position name="opponent_hold_shoulder1_left" joint="opponent_shoulder1_left" ctrlrange="-1.4835 1.0472" kp="180" forcelimited="true" forcerange="-150 150"/>
+    <position name="opponent_hold_shoulder2_left" joint="opponent_shoulder2_left" ctrlrange="-1.4835 1.0472" kp="180" forcelimited="true" forcerange="-150 150"/>
+    <position name="opponent_hold_elbow_left" joint="opponent_elbow_left" ctrlrange="-1.7453 0.8727" kp="160" forcelimited="true" forcerange="-150 150"/>
     <position name="opponent_shoulder_yaw_position" joint="opponent_shoulder_yaw" ctrlrange="-1.4835 1.0472" kp="80.0" forcelimited="true" forcerange="-120 120"/>
     <position name="opponent_joint1_position" joint="opponent_joint1" ctrlrange="-1.4835 1.0472" kp="120.0" forcelimited="true" forcerange="-180 180"/>
     <position name="opponent_joint2_position" joint="opponent_joint2" ctrlrange="-1.7453 0.8727" kp="120.0" forcelimited="true" forcerange="-140 140"/>
