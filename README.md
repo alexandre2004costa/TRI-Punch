@@ -5,6 +5,8 @@ A reinforcement-learning project that teaches a wheeled humanoid robot to punch,
 The full written report (system design, staged training progression, reward design, results) is in
 [`docs/report.tex`](docs/report.tex).
 
+Link to repository: https://github.com/alexandre2004costa/TRI-Punch
+
 ## Authors
 
 - Alexandre Costa
