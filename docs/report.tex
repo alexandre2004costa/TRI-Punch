@@ -20,19 +20,19 @@ Porto, Portugal \\
 \IEEEauthorblockA{\textit{Faculty of Engineering} \\
 \textit{University of Porto}\\
 Porto, Portugal \\
-TODO: student number}
+202208591}
 \and
 \IEEEauthorblockN{3\textsuperscript{rd} Afonso Castro}
 \IEEEauthorblockA{\textit{Faculty of Engineering} \\
 \textit{University of Porto}\\
 Porto, Portugal \\
-TODO: student number}
+202208026}
 }
 
 \maketitle
 
 \begin{abstract}
-Robotic striking combines reaching, timing, and impact regulation under safety constraints, which makes it difficult to hand-engineer and a natural target for learning-based control. Rather than training directly for the hardest version of this task, this project followed a staged approach: a humanoid robot was first taught, via reinforcement learning in MuJoCo, to land a single punch on a static target with a fixed base, and the resulting policy and reward function were then progressively re-trained under harder conditions. Mobility was introduced by adding a two-wheel base, requiring the robot to drive into range before striking; the target was then made to move continuously during an attempt, forcing constant re-aiming; and the task was finally extended from a single reach-and-strike trial into continuous sparring, where a hit relocates the target instead of ending the episode, followed by a structured return-to-guard phase between punches. Each stage reused Proximal Policy Optimization (PPO) and extended a shared reward function with new shaping and real-robot-oriented safety terms. We describe the robot, environment, and reward design at each stage and report evaluation statistics for the checkpoints with recorded metrics across the project's history.
+Robotic striking combines reaching, timing, and impact regulation under safety constraints, making it difficult to hand-engineer and a natural target for learning-based control. Rather than training directly for the full task, this project followed a staged curriculum approach. A humanoid robot was first taught, via reinforcement learning in MuJoCo, to land a single punch on a static target with a fixed base. The resulting policy and reward function were then progressively re-trained under increasingly complex conditions. Mobility was introduced by adding a two-wheel base, requiring the robot to drive into range before striking. The target was then made to move continuously during an attempt, forcing re-aiming, and the environment was extended into a continuous sparring setup where a hit relocates the target instead of ending the episode. This was followed by a return-to-guard recovery phase between punches. Finally, the task transitioned into a Multi-Agent Iterative Self-Play environment where the robot engaged a clone of itself, culminating in an ``Mutually Assured Destruction'' equilibrium due to the absence of active blocking mechanics. Each stage reused Proximal Policy Optimization (PPO) and extended a shared reward function with new shaping and safety terms. We describe the robot, environment, and reward design at each stage, and report detailed category-based evaluation metrics alongside multi-agent training milestones.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -41,28 +41,34 @@ reinforcement learning, proximal policy optimization, MuJoCo, humanoid robot, re
 
 \section{Introduction}
 
-Robotic striking -- driving a manipulator to make fast, accurately placed contact with a target that may not stay in the same place -- is a contact-rich control problem that combines reaching, timing, and impact regulation under safety constraints. Hand-designed controllers struggle to balance these objectives simultaneously, which makes the task a natural candidate for learning-based control.
+Robotic striking -- driving a manipulator to make fast, accurately placed contact with a target that may not stay in the same place -- is a control problem that combines reaching, timing, and impact regulation under safety constraints. Hand-designed controllers struggle to balance these objectives simultaneously, which makes the task a natural candidate for learning-based control.
 
 Instead of attempting the full task in one step, this project grew through a sequence of identifiable stages, each adding one new difficulty on top of a working policy from the previous stage: (0) a fixed-base arm learns to land a single punch on a static target; (1) the robot gains a wheeled base and must drive into range before striking, while target placement is generalized across many zones and a first set of real-robot safety penalties is introduced; (2) the target itself is made to move continuously during an attempt; (3) the task is extended from one reach-and-strike trial into continuous sparring, where a hit relocates the target instead of ending the episode; and (4) an explicit recovery phase is added so the robot returns to a guard pose between punches instead of chaining hits arbitrarily fast. All stages are trained with Proximal Policy Optimization (PPO)~\cite{b1} through Stable-Baselines3~\cite{b3} on a Gymnasium-compatible~\cite{b4} MuJoCo~\cite{b2} environment.
 
-The rest of this paper describes the system elements shared across all stages (Section~\ref{sec:robot}), walks through the five stages and what changed at each one (Section~\ref{sec:stages}), summarizes how the reward function grew over the same progression (Section~\ref{sec:reward}), and reports evaluation statistics for the checkpoints with recorded metrics (Section~\ref{sec:results}), followed by a discussion of limitations and future work.
+Building upon these single-agent foundations, the task evolved into (5) a Multi-Agent Iterative Self-Play environment where the inanimate target is replaced by an active, identical robotic opponent. Finally, (6) a scaled-up neural architecture leveraging GPU acceleration was introduced to process highly complex tactical behaviors, ultimately culminating in an emergent ``Mutually Assured Destruction'' equilibrium.
+
+The rest of this paper describes the system elements shared across all stages (Section~\ref{sec:robot}), walks through the seven progressive stages and what changed at each one (Section~\ref{sec:stages}), summarizes the reward function (Section~\ref{sec:reward}), and reports comprehensive category-based spatial evaluation metrics alongside multi-agent training milestones (Section~\ref{sec:results}), followed by a discussion of limitations and future work.
 
 \section{Background}
 
-MuJoCo~\cite{b2} is a physics engine built for fast, accurate simulation of contact-rich articulated systems, which has made it a common choice for both classical and learning-based robot control research. Gymnasium~\cite{b4}, the maintained continuation of OpenAI Gym, standardizes the reset/step interface used to expose simulation environments to reinforcement learning algorithms. PPO~\cite{b1} is an on-policy actor-critic algorithm that constrains policy updates with a clipped surrogate objective, offering a good balance of sample efficiency and training stability for continuous-control tasks; it is the algorithm used throughout this project, via its Stable-Baselines3 implementation~\cite{b3}.
+MuJoCo~\cite{b2} is a physics engine built for fast, accurate simulation of articulated systems, which has made it a common choice for both classical and learning-based robot control research. Gymnasium~\cite{b4}, the maintained continuation of OpenAI Gym, standardizes the reset/step interface used to expose simulation environments to reinforcement learning algorithms. PPO~\cite{b1} is an on-policy actor-critic algorithm that constrains policy updates with a clipped surrogate objective, offering a good balance of sample efficiency and training stability for continuous-control tasks; it is the algorithm used throughout this project, via its Stable-Baselines3 implementation~\cite{b3}.
+
+In competitive environments, Iterative Self-Play is a technique where an agent is trained by playing against historical versions of itself, naturally creating an automated curriculum of increasing difficulty without the need for manually designed adversaries~\cite{b5}.
 
 \section{System Elements Shared Across Stages}
 \label{sec:robot}
 
 \subsection{Physical Model}
 
-The robot used from Stage 1 onward is a wheeled humanoid: a torso mounted on a two-wheel differential-drive base (velocity-controlled wheel joints with a $\pm10$~rad/s range), with a head carrying a simulated camera site, and two arms. The right arm -- the ``punch arm'' -- is the only actively controlled limb. Its shoulder has two degrees of freedom (\texttt{shoulder\_yaw} and \texttt{joint1}), each driven by a position actuator over a $[-85^{\circ}, 60^{\circ}]$ range with a torque limit of $\pm120$~N\textperiodcentered m and $\pm180$~N\textperiodcentered m respectively; the elbow (\texttt{joint2}) adds a third degree of freedom over a $[-100^{\circ}, 50^{\circ}]$ range with a $\pm140$~N\textperiodcentered m torque limit. The hand is rigidly attached to the forearm with no wrist joint of its own -- a fixed fist -- so the whole arm has exactly these three controllable degrees of freedom. These joint ranges and torque limits were chosen to approximate the reach and strength of a real boxer-actuated arm rather than allow arbitrary simulated motion, which would matter if the learned policy were ever transferred to physical hardware, although no such transfer has been attempted in this project. The left arm is held in a fixed guard pose by separate position actuators outside the action space, acting purely as a passive guard. Stage 0 used an earlier, fixed-base version of this model, before the wheeled base, the current joint configuration, and the head were introduced.
+The robot used from Stage 1 onward is a wheeled humanoid (Fig.~\ref{fig:robot}): a torso mounted on a two-wheel differential-drive base (velocity-controlled wheel joints with a $\pm10$~rad/s range), with a head carrying a LiDAR sensor, and two arms. The right arm -- the ``punch arm'' -- is the only actively controlled limb. Its shoulder has two degrees of freedom (\texttt{shoulder\_yaw} and \texttt{joint1}), each driven by a position actuator over a $[-85^{\circ}, 60^{\circ}]$ range with a torque limit of $\pm120$~N\textperiodcentered m and $\pm180$~N\textperiodcentered m respectively; the elbow (\texttt{joint2}) adds a third degree of freedom over a $[-100^{\circ}, 50^{\circ}]$ range with a $\pm140$~N\textperiodcentered m torque limit. The hand is rigidly attached to the forearm with no wrist joint of its own -- a fixed fist -- so the whole arm has exactly these three controllable degrees of freedom. These joint ranges and torque limits were chosen to approximate the reach and strength of a real boxer-actuated arm rather than allow arbitrary simulated motion, which would matter if the learned policy were ever transferred to physical hardware, although no such transfer has been attempted in this project. The left arm is held in a fixed guard pose by separate position actuators outside the action space, acting purely as a passive guard. Stage 0 used an earlier, fixed-base version of this model, before the wheeled base, the current joint configuration, and the head were introduced.
 
-The target is modelled as a small ``opponent'' body with a spherical head mounted on a damped sliding joint, so it recoils slightly on impact instead of behaving like a rigid wall; contact between the hand geometry and the opponent-head geometry is what the environment treats as a hit. A \texttt{framepos} sensor reports the 3D position of the target relative to a camera site on the robot's head, standing in for a perception pipeline (e.g.\ an RGB-D camera plus a detector) that would supply the same vector on physical hardware.
+The target is modeled as a small ``opponent'' body with a spherical head mounted on a damped sliding joint, so it recoils slightly on impact instead of behaving like a rigid wall; contact between the hand geometry and the opponent-head geometry is what the environment treats as a hit. A LiDAR sensor reports the 3D position of the target relative to the robot's head.
+
+In the Multi-Agent stages, this sliding target is entirely replaced by a complete kinematic clone of the humanoid robot. The opponent shares the same physics constraints and acts as a dynamic moving target controlled by its own neural network.
 
 \subsection{Action and Observation Space}
 
-From Stage 1 onward, the policy controls the arm and the wheels, giving a 5-dimensional continuous action in $[-1,1]^5$: three values are integrated into incremental position commands for the arm joints, and two values map directly to left/right wheel angular velocity commands (up to $\pm10$~rad/s). An optional control mode additionally exposes a torso-yaw command, although none of the reported checkpoints use it. The observation is a 26-dimensional vector; Table~\ref{tab:obs} breaks it down into its twelve components, their dimensionality, and what each one represents. Stage 0's fixed-base policy used a smaller version of the same idea, without the wheel-related terms, and without the target-active flag, which was only introduced alongside the Stage 4 recovery phase (Section~\ref{sec:stages}).
+From Stage 1 onward, the policy controls the arm and the wheels, giving a 5-dimensional continuous action in $[-1,1]^5$: three values are integrated into incremental position commands for the arm joints, and two values map directly to left/right wheel angular velocity commands (up to $\pm10$~rad/s).  The observation is a 26-dimensional vector; Table~\ref{tab:obs} breaks it down into its twelve components, their dimensionality, and what each one represents. Stage 0's fixed-base policy used a smaller version of the same idea, without the wheel-related terms, and without the target-active flag, which was only introduced alongside the Stage 4 recovery phase (Section~\ref{sec:stages}).
 
 \begin{table*}[t]
 \caption{Observation Vector Components (26 Dimensions Total)}
@@ -104,7 +110,7 @@ Target-active flag & 1 & $1$ once the (possibly already-relocated) target is vis
 
 \subsection{Training and Reproducibility Tooling}
 
-Every stage is trained with PPO using the same small multilayer-perceptron policy/value network and the hyperparameters listed in Table~\ref{tab:hparams}; the entropy coefficient and the number of parallel environments are the only settings that vary between runs. From the per-area target-zone restructuring onward, every checkpoint is saved with a JSON sidecar recording its exact configuration and evaluation statistics, which is how the numbers in Table~\ref{tab:results} were obtained reliably; checkpoints saved before this tooling existed (most of Stage 1) have no recorded numeric metrics.
+Every stage is trained with PPO using the same small multilayer-perceptron policy/value network and the hyperparameters listed in Table~\ref{tab:hparams}; the entropy coefficient and the number of parallel environments are the only settings that vary between runs. Fig.~\ref{fig:continuous_curve} shows the training-reward curve for \texttt{continuous\_v5}, the best continuous-sparring checkpoint (Stage 4, used throughout Section~\ref{sec:results}): reward rises sharply over the first $20$M (million) steps and then plateaus around $1800$ for the remaining $40$M of its $60$M-step training budget, indicating the policy had converged and reached the performance ceiling of its small $2\times64$ network well before training was stopped.
 
 \begin{table}[htbp]
 \caption{Representative PPO Hyperparameters}
@@ -125,7 +131,7 @@ Clip range & $0.2$ \\
 \hline
 Policy/value network & MLP, 2$\times$64 \\
 \hline
-Parallel environments & $4$--$16$ \\
+Parallel environments & $4$--$16$ or $64$ \\
 \hline
 \end{tabular}
 \label{tab:hparams}
@@ -134,108 +140,222 @@ Parallel environments & $4$--$16$ \\
 
 \begin{figure}[htbp]
 \centering
-\fbox{\rule{0pt}{3.2cm}\rule{0.45\textwidth}{0pt}}
-\caption{TODO: insert a render of the wheeled humanoid and target setup in the MuJoCo viewer.}
+\includegraphics[width=0.45\textwidth]{images/wheeled_humanoid.png}
+\caption{Render of the wheeled humanoid and target setup in the MuJoCo viewer.}
 \label{fig:robot}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.48\textwidth]{images/reward.jpeg}
+\caption{Training-reward curve for \texttt{continuous\_v5} (Stage 4) over 60M steps.}
+\label{fig:continuous_curve}
 \end{figure}
 
 \section{Progressive Training Stages}
 \label{sec:stages}
 
 \subsection{Stage 0: A Single Punch on a Fixed Base}
-
-The earliest version of the project used a fixed-base arm with no wheels. After introducing the humanoid model, adding the punching arm, and switching the learning algorithm to PPO, the first recorded successful contact (``real hit now'') established that the policy could reliably land a single punch on a static target. An early, ad hoc experiment also let the target move on this fixed-base policy, but moving targets were not yet a controlled training condition -- that came later, in Stage 2. No quantitative evaluation metrics survive from this stage; it is included here as the motivating starting point for everything that follows.
+The earliest version of the project used a fixed-base arm with no wheels. After introducing the humanoid model, adding the punching arm, and switching the learning algorithm to PPO, the first recorded successful contact (``real hit now'') established that the policy could reliably land a single punch on a static target. An early, ad hoc experiment also let the target move on this fixed-base policy, but moving targets were not yet a controlled training condition, which is something that came later in Stage 2.
+Although no quantitative evaluation metrics survive from this stage, it is included here as the motivating starting point for everything that follows.
 
 \subsection{Stage 1: Mobility and Target Variety}
-
-A two-wheel differential-drive base was added to the robot, and the action space was extended so the same policy now also drives the robot into range instead of only swinging a fixed-base arm. The first wheeled policy, \texttt{best\_punch}, was trained against a single static target zone. This was quickly followed by splitting training across many target zones instead of one (\texttt{different\_targets}), a curriculum-style experiment restricting training to a subset of zones (\texttt{different\_targets\_2}), and a stylistic variant that learned a backhand strike instead of a forward punch (\texttt{different\_targets\_backslap}). After a script restructuring, \texttt{different\_targets\_3} trained across all zones at scale, and \texttt{different\_targets\_4} introduced the first real-robot-oriented safety and smoothness penalties (Section~\ref{sec:reward}). None of these Stage 1 checkpoints have recorded numeric evaluation metrics, since the sidecar tooling did not exist yet.
+A two-wheel differential-drive base was added to the robot, and the action space was extended so the same policy now also drives the robot into range instead of only swinging a fixed-base arm. The first wheeled policy was trained against a single static target zone. This was quickly followed by splitting training across many target zones instead of one, a curriculum-style experiment restricting training to a subset of zones, and a stylistic variant that learned an approximation of a "backhand" strike instead of a forward punch. After a script restructuring, a subsequent iteration trained across all zones at scale, and a final iteration introduced the first real-robot-oriented safety and smoothness penalties (Section~\ref{sec:reward}). None of these Stage 1 checkpoints have recorded numeric evaluation metrics, since the sidecar tooling did not exist yet.
 
 \subsection{Stage 2: Moving Targets}
-
-Target motion was generalized into a controlled training condition: a target-speed factor lets the target drift and bounce inside the bounding box of the active target zones throughout an attempt, instead of only being repositioned between attempts. This is also when an arm-extension (``anti-stretch'') penalty was introduced to discourage the policy from fully locking out the elbow and shoulder while chasing a moving target -- a behavior the previous, static-target policies had no incentive to avoid. The \texttt{stage2\_a\_initial} checkpoint is the first one trained under this condition, followed by \texttt{stage2\_b\_scaled}, \texttt{stage2\_c\_scaled\_more}, \texttt{stage2\_d\_longer\_episodes}, and \texttt{stage2\_e\_longer\_episodes\_scaled}, which progressively scaled up training (from under one million to nearly 29 million environment steps) and extended the episode length (from 35 to 150 steps) to give the policy more room to track a relocating target within a single attempt.
+Target motion was generalized into a controlled training condition: a target-speed factor lets the target drift and bounce inside the bounding box of the active target zones throughout an attempt, instead of only being repositioned between attempts. This is also when an arm-extension (``anti-stretch'') penalty was introduced to discourage the policy from fully locking out the elbow and shoulder while chasing a moving target, a behavior the previous, static-target policies had no incentive to avoid. The initial checkpoint under this condition was followed by a series of iterations that progressively scaled up training (from under one million to nearly 29 million environment steps) and extended the episode length (from 35 to 150 steps) to give the policy more room to track a relocating target within a single attempt.
 
 \subsection{Stage 3: Multiple Punches in a Row}
-
-The task was then changed from a single reach-and-strike trial into continuous sparring: a hit no longer ends the episode, it only relocates the target, so one rollout becomes a sequence of many consecutive punching attempts (Section~\ref{sec:reward} describes the accompanying lazy-touch threshold that keeps this change from being exploited). Target placement was also generalized again, from fixed zone boxes to rejection-sampling anywhere in the arena within a robot-relative distance band and a $120^{\circ}$ forward field-of-view cone, so the target behaves more like an opponent that stays roughly in front of the robot at striking range rather than teleporting to a fixed world-frame zone. \texttt{stage3\_a\_long\_episodes} is the first checkpoint trained this way, with very long (1500-step) episodes; \texttt{stage3\_b\_arena\_sampling} repeats the idea with shorter (600-step) episodes and the new arena-style target sampling, resumed from intermediate stages A and B of the same run.
+The task was then changed from a single reach-and-strike trial into continuous sparring: a hit no longer ends the episode, it only relocates the target, so one rollout becomes a sequence of many consecutive punching attempts  (Section~\ref{sec:reward}) describes the accompanying lazy-touch threshold that keeps this change from being exploited). Target placement was also generalized again, from fixed zone boxes to rejection-sampling anywhere in the arena within a robot-relative distance band and a $120^{\circ}$ forward field-of-view cone, so the target behaves more like an opponent that stays roughly in front of the robot at striking range rather than teleporting to a fixed world-frame zone. The first checkpoint trained this way utilized very long (1500-step) episodes, while a subsequent iteration repeated the idea with shorter (600-step) episodes and the new arena-style target sampling, resumed from intermediate stages of the same run.
 
 \subsection{Stage 4: Structured Recovery Between Punches}
+The continuous-sparring loop of Stage 3 lets the policy chain hits as fast as it physically can. Stage 4 adds a brief, fixed-length recovery phase after every scored hit: the next target is already placed but is hidden from the observation and excluded from hit detection for about half a second, during which the only reward available is for driving the arm back to a low-guard pose. This turns the hit-and-relocate loop into an explicit punch $\rightarrow$ recover-to-guard $\rightarrow$ re-engage cycle.
 
-The continuous-sparring loop of Stage 3 lets the policy chain hits as fast as it physically can. Stage 4 adds a brief, fixed-length recovery phase after every scored hit: the next target is already placed but is hidden from the observation and excluded from hit detection for about half a second, during which the only reward available is for driving the arm back to a low-guard pose. This turns the hit-and-relocate loop into an explicit punch~$\rightarrow$~recover-to-guard~$\rightarrow$~re-engage cycle. \texttt{stage4\_a\_recovery\_static} is the first checkpoint trained with this mechanic, on static targets only, to isolate the new guard-return behavior; \texttt{stage4\_b\_recovery\_resumed\_moving} resumes from it with moving targets restored and trains at much larger scale; \texttt{stage4\_c\_recovery\_fresh\_lowent} restarts training from scratch under the same recovery mechanic with a lower entropy coefficient and fewer parallel environments. The most recent commit at the time of writing further reworked the MuJoCo scene (a more detailed ``boxing'' scene and a contact-stability fix reducing visible jitter) and trained a further model on top of it, but that run has not yet been promoted with a fresh evaluation sidecar, so it is not included in Section~\ref{sec:results}.
+The first checkpoint trained with this mechanic used static targets only to isolate the new guard-return behavior. A subsequent iteration resumed from this point with moving targets restored and trained at a much larger scale. A third variant restarted training from scratch under the same recovery mechanic but with a lower entropy coefficient and fewer parallel environments. The most recent version further reworked the MuJoCo scene (a more detailed ``boxing'' map and a contact-stability fix reducing visible jitter) and trained an additional model on top of it.
 
-\section{Reward Design Evolution}
-\label{sec:reward}
+\subsection{Stage 5: Multi-Agent Self-Play (Base Network)}
+In this stage, the task transitioned from hitting an inanimate target to engaging an active opponent. The environment was updated so the opponent is an exact kinematic clone of the learning agent, driven by a historical checkpoint of the policy (Iterative Self-Play). A heavy negative reward was introduced for sustaining body damage, promoting defensive awareness. With a small network capacity ($2 \times 64$ MLP), the agent lacked the tactical depth to fully comprehend the opponent's threat, resulting in sub-optimal brawling behaviors or defensive collapses where agents struggled to balance attacking and surviving.
 
-The reward function was extended incrementally alongside the stages above rather than rewritten from scratch:
+\subsection{Stage 6: Scaled Self-Play and Mutually Assured Destruction}
+To encourage deeper tactical learning, the neural architecture was expanded to a $3 \times 256$ MLP, and training was accelerated using 64 parallel environments. As the network's capacity grew, a interesting phenomenon emerged: rather than a defensive equilibrium, the policy converged into a state of "Mutually Assured Destruction" (Kamikaze behavior). Because the agents did not yet have the physical means to actively block attacks (the left arm remained static), the wheels were not that quick, and the torso was static, the mathematically optimal strategy to maximize reward before sustaining inevitable body damage was to charge forward at maximum velocity. Evaluation logs showed agents colliding at speeds exceeding $10.5$~m/s, routinely terminating the episodes in under one simulated second (35 steps) due to simultaneous double-knockouts.
+
+\section{Reward Function and Simulation Dynamics} \label{sec:reward}
+
+Rather than rewriting the reward function for each stage, we expanded it and adapted incrementally.
+
+In the single-agent setup, the environment simulates continuous sparring by teleporting the target after a successful hit instead of ending the episode (later multi-agent stages only end the episode for lethal body damage). To manage this endless loop, the system alternates between two distinct modes: \textbf{Live Targeting} and \textbf{Post-Hit Recovery}.
+
+\subsection{Phase Metrics and Formulations}
+
 \begin{itemize}
-\item \textbf{Core (from Stage 0):} a dense progress/distance term toward the target, a punch-range shaping term that rewards closing into an ideal shoulder-to-target reach distance from either side, a facing-alignment term that rewards orienting the torso toward the target before striking, a wind-up bonus for pulling the hand back before committing, and a hit bonus scaled by impact speed. The range and facing scores are combined multiplicatively into a punch-setup score,
-\begin{equation}
-\text{score}_{\text{setup}} = \text{score}_{\text{range}} \times \text{score}_{\text{facing}},
-\label{eq:setup}
-\end{equation}
-which gates the reward given for forward (punching) hand speed, so that high speed is only rewarded once the robot is properly set up.
-\item \textbf{Stage 1 addition:} real-robot-oriented safety penalties -- a quadratic action-rate term penalizing jerky commands, a deadband penalty once arm joint velocity exceeds a per-joint safety limit ($[4.0, 7.0, 8.0]$~rad/s), and a deadband penalty once actuator torque exceeds $80\%$ of the joint's modelled force range.
-\item \textbf{Stage 2 addition:} a smooth joint-extension penalty that grows mildly up to $160^{\circ}$ of arm extension and steeply beyond it, discouraging the policy from hyperextending the arm while chasing a moving target.
-\item \textbf{Stage 3 change:} hits no longer terminate the episode -- contact only relocates the target -- and a minimum-speed threshold ($1.5$~m/s) determines whether a hit counts as a scored punch (large reward) or an unscored ``lazy touch'' (penalized), which keeps the policy from resting its hand on the target to farm reward once hits stop ending the trial.
-\item \textbf{Stage 4 addition:} a guard-return reward active only during the post-hit recovery phase, rewarding progress toward, and proximity to, the low-guard arm pose, with no target-seeking reward until the recovery phase ends.
+    \item \textbf{Setup Score Gating:} Spatial tracking metrics are combined multiplicatively to determine if the robot is structurally set up to strike:
+    \begin{equation}
+    \text{score}_{\text{setup}} = \text{score}_{\text{range}} \times \text{score}_{\text{facing}}
+    \label{eq:setup_gate}
+    \end{equation}
+    This score acts as a gate for forward end-effector punching velocity ($v_{\text{punch}}$), ensuring that high-speed arm actions are only rewarded when the wheeled base is positioned within the pocket:
+    \begin{equation}
+    \text{Reward}_{\text{punch}} = (0.10 + 0.20 \times \text{score}_{\text{setup}}) \times v_{\text{punch}}
+    \label{eq:punch_gate}
+    \end{equation}
+
+    \item \textbf{Mechanical Extension Bounds:} An asymmetric penalty limits maximum arm extension ($\theta_{\text{deg}}$) to suppress unrealistic joint hyperextension. It applies a mild slope up to $160^\circ$ and scales aggressively past it:
+    \begin{equation}
+    \text{Penalty}_{\text{ext}} = \begin{cases} 
+    0.035 \times \theta_{\text{deg}}, & \theta_{\text{deg}} \le 160^\circ \\
+    5.6 + 0.6 \times (\theta_{\text{deg}} - 160^\circ), & \theta_{\text{deg}} > 160^\circ 
+    \end{cases}
+    \label{eq:extension_penalty}
+    \end{equation}
+
+    \item \textbf{Post-Hit Defensive Guarding:} Upon contact, the target vector is hidden from the observation space for $25\text{ steps}$ ($\approx 0.5\text{s}$). Standard target rewards are zeroed, forcing the agent to prioritize arm chambering back to the guard pose:
+    \begin{equation}
+    \text{Reward}_{\text{recovery}} = 4.0 \times \Delta\text{error}_{\text{guard}} + 2.0 \times \text{score}_{\text{guard}}
+    \label{eq:recovery_reward}
+    \end{equation}
+
+    \item \textbf{Impact Cooldowns (i-frames):} To prevent reward hacking where agents maintain continuous physical contact (clinches) to passively accumulate points or trigger endless damage penalties, an invincibility cooldown was introduced. After a registered strike or body damage, a $50$-step ($\approx 0.5\text{s}$) cooldown suppresses further contact-based rewards, forcing the policy to retract the arm and re-engage.
+
+    \item \textbf{Physics Quarantine and Stability:} High-velocity frontal collisions during multi-agent self-play occasionally caused numerical explosions (NaNs or infinite forces) within the MuJoCo engine due to mesh interpenetration. A safety quarantine was implemented at the environment step level: if joint kinematics exceed physically possible thresholds ($> 1000$ rad/s) or evaluate to NaN, the episode is instantly truncated. A zeroed observation is returned to protect the network's gradients from corruption, alongside a controlled $-50.0$ penalty to discourage simulation-breaking collisions.
 \end{itemize}
+
+\subsection{Reward Structure Matrix}
+
+Table~\ref{tab:reward_matrix} maps out some of the underlying components, coefficients, and localized design constraints that form the skeleton of the reward system.
+
+\begin{table*}[t]
+\caption{Operational Reward Structure and Parameter Matrix.}
+\begin{center}
+\begin{tabular}{|p{3.0cm}|p{3.2cm}|p{5.2cm}|p{4.2cm}|}
+\hline
+\textbf{Component} & \textbf{Active Phase} & \textbf{Mathematical Formulation} & \textbf{Design Objective} \\
+\hline
+\textbf{Target Progress} & Live Targeting & $+12.0 \times \Delta d_{\text{target}}$ & Incentivizes closing distance. \\
+\hline
+\textbf{Distance Cost} & Live Targeting & $-2.2 \times d_{\text{target}}$ & Minimizes overall separation. \\
+\hline
+\textbf{Range Shaping} & Live Targeting & $+4.5 \times \Delta e_{\text{range}} - 0.45 \times e_{\text{range}}$ & Anchors base to ideal reach. \\
+\hline
+\textbf{Chassis Alignment} & Live Targeting & $+1.5 \times \Delta\text{score}_{\text{facing}} + 0.25 \times \text{score}_{\text{facing}}$ & Rewards squaring up to target. \\
+\hline
+\textbf{Action Jitter} & Always Active & $-0.05 \times \sum(a_t - a_{t-1})^2$ & Suppresses jerky commands. \\
+\hline
+\textbf{Extension Limit} & Always Active & Piecewise: Linear ($0.035$) $\to$ Heavy ($0.60$) & Eliminates hyper-extensions. \\
+\hline
+\textbf{Kinetic Strike} & Hit ($v_{\text{punch}} \ge 1.5\text{m/s}$) & $+20.0 + (15.0 \times v_{\text{punch}}) + 5.0v_{\text{windup}} + 0.01\text{F}$ & High payout for explosive hits. \\
+\hline
+\textbf{Lazy Touch} & Hit ($v_{\text{punch}} < 1.5\text{m/s}$) & $-15.0$ flat penalty & Stops passive reward farming. \\
+\hline
+\textbf{Guard Return} & Post-Hit Recovery & $+4.0 \times \Delta e_{\text{guard}} + 2.0 \times \text{score}_{\text{guard}}$ & Enforces defensive recoil. \\
+\hline
+\textbf{Recoil Safety} & Post-Hit Recovery & Extra $2.5\times$ scale on Excess $q_{\text{vel}}$ penalty & Limits whiplash during reset. \\
+\hline
+\textbf{Clinch Cooldown} & Post-Contact & $50$-step suppression of contact logic & Prevents passive reward farming. \\
+\hline
+\textbf{Physics Quarantine} & Always Active & Truncation and $-50.0$ penalty on NaN/Inf & Protects gradients from engine explosions. \\
+\hline
+\end{tabular}
+\label{tab:reward_matrix}
+\end{center}
+\end{table*}
 
 \section{Results}
 \label{sec:results}
 
-Table~\ref{tab:results} reports the final evaluation statistics (mean $\pm$ std.\ reward over 10 evaluation episodes, taken from each checkpoint's sidecar) for every checkpoint in Stages 2--4 that has recorded metrics; Stage 0 and Stage 1 checkpoints predate the sidecar tooling and have no recorded numbers (Section~\ref{sec:stages}). The mean-reward column should be read only as a within-stage training-progress indicator, \emph{not} as a cross-stage performance ranking: the reward function gained new terms at almost every stage, and episode length alone ranges from 35 to 1500 steps across the checkpoints listed, so longer-episode runs accumulate more dense shaping reward and more scored hits by construction.
+We evaluate the performance of our models across both single-agent and multi-agent training regimes. The evaluation metrics presented here serve primarily as indicators of within-stage behavioral optimization rather than a direct cross-stage comparison. Because the reward function components, episode tracking variables, and termination criteria shifted across the progressive stages, changes in total reward or episode lengths reflect structural updates to the environment's complexity rather than linear scale performance.
+
+\subsection{Single-Agent Stages Results}
+
+To evaluate the mechanical maturity of the single-agent curriculum, the finalized Stage~4 policy was subjected to a rigorous evaluation profile across $27$ unique target bands. This profile consists of $100$ independent trials per category, totaling $2,700$ distinct attempts. The comprehensive performance metrics are summarized in Table~\ref{tab:single_agent_stats}.
 
 \begin{table*}[t]
-\caption{Checkpoints with Recorded Evaluation Statistics}
+\caption{Stage 4 Single-Agent Evaluation Statistics across Target Categories (100 runs).}
 \begin{center}
-\begin{tabular}{|l|l|c|c|c|}
+\begin{tabular}{|l|c|c|c|c|c|c|c|}
 \hline
-\textbf{Checkpoint} & \textbf{Stage} & \textbf{Trained steps} & \textbf{Episode length} & \textbf{Eval.\ mean reward} \\
+\textbf{Target Category} & \textbf{Hit Rate} & \textbf{Valid Punch Rate} & \textbf{Reward Mean} & \textbf{Impact Speed (m/s)} & \textbf{Impact Force (N)} & \textbf{Steps to Hit} \\
 \hline
-\texttt{stage2\_a\_initial} & 2 -- Moving targets & $0.72$M & $35$ & $158.8 \pm 80.5$ \\
+\texttt{close\_low\_middle} & $1.00$ & $0.95$ & $124.20$ & $4.94$ & $614.18$ & $49.36$ \\
+\texttt{close\_middle\_middle} & $1.00$ & $0.95$ & $115.63$ & $4.93$ & $626.90$ & $53.51$ \\
+\texttt{close\_top\_middle} & $0.97$ & $0.92$ & $120.85$ & $4.85$ & $663.11$ & $52.86$ \\
 \hline
-\texttt{stage2\_b\_scaled} & 2 -- Moving targets & $9.72$M & $120$ & $200.7 \pm 54.4$ \\
+\texttt{middle\_low\_middle} & $0.99$ & $0.93$ & $126.52$ & $4.98$ & $590.73$ & $42.78$ \\
+\texttt{middle\_middle\_middle} & $1.00$ & $0.94$ & $134.19$ & $4.94$ & $599.94$ & $44.35$ \\
+\texttt{middle\_top\_middle} & $0.97$ & $0.91$ & $131.48$ & $5.40$ & $653.78$ & $49.90$ \\
 \hline
-\texttt{stage2\_c\_scaled\_more} & 2 -- Moving targets & $19.76$M & $120$ & $204.7 \pm 57.9$ \\
+\texttt{far\_low\_middle} & $0.99$ & $0.97$ & $122.14$ & $4.69$ & $592.82$ & $42.44$ \\
+\texttt{far\_middle\_middle} & $1.00$ & $0.89$ & $129.43$ & $5.13$ & $573.64$ & $44.78$ \\
+\texttt{far\_top\_middle} & $0.99$ & $0.92$ & $128.51$ & $5.54$ & $701.08$ & $53.18$ \\
 \hline
-\texttt{stage2\_d\_longer\_episodes} & 2 -- Moving targets & $22.74$M & $150$ & $173.4 \pm 26.2$ \\
-\hline
-\texttt{stage2\_e\_longer\_episodes\_scaled} & 2 -- Moving targets & $28.88$M & $150$ & $186.0 \pm 18.9$ \\
-\hline
-\texttt{stage3\_a\_long\_episodes} & 3 -- Combo sparring & $10.63$M & $1500$ & $18802.6 \pm 1022.6$ \\
-\hline
-\texttt{stage3\_b\_arena\_sampling} & 3 -- Combo sparring & $23.88$M & $600$ & $4782.9 \pm 1428.2$ \\
-\hline
-\texttt{stage4\_a\_recovery\_static} & 4 -- Guard recovery & $6.83$M & $600$ & $2258.2 \pm 249.8$ \\
-\hline
-\texttt{stage4\_b\_recovery\_resumed\_moving} & 4 -- Guard recovery & $60.45$M & $600$ & $2527.6 \pm 368.7$ \\
-\hline
-\texttt{stage4\_c\_recovery\_fresh\_lowent} & 4 -- Guard recovery & $60.01$M & $600$ & $1867.6 \pm 290.0$ \\
+\textbf{OVERALL (27 Categories)} & $\mathbf{0.99}$ & $\mathbf{0.93}$ & $\mathbf{124.45}$ & $\mathbf{5.10}$ & $\mathbf{597.31}$ & $\mathbf{48.78}$ \\
 \hline
 \end{tabular}
-\label{tab:results}
+\label{tab:single_agent_stats}
 \end{center}
 \end{table*}
 
+The quantitative breakdown reveals exceptionally robust and consistent tracking characteristics across the workspace, while also exposing how target height and distance interact with the gated reward design:
+\begin{itemize}
+    \item \textbf{High-Velocity Impact Consistency:} Aggregate hit rate of $99.33\%$, with $92.96\%$ of contacts exceeding the $1.5$~m/s punch threshold (Eq.~\ref{eq:punch_gate}), confirming the gate all but eliminated "lazy touching." The small dip in \texttt{top} categories ($0.91$--$0.92$) reflects the narrower margin to settle into reach before striking.
+    \item \textbf{Explosive Strike Dynamics:} Average strike speed of $5.10$~m/s and contact force of $597.31$~N, both peaking at \texttt{far\_top\_middle} ($5.54$~m/s, $701.08$~N): a high target forces a longer upward arm arc, building more momentum before the gated swing.
+    \item \textbf{Rapid Trajectory Convergence:} Average time-to-hit of $48.78$ steps ($\approx 0.97$s). \texttt{top} targets take longer than \texttt{low}/\texttt{middle} ones at the same distance ($52$--$53$ vs.\ $42$--$45$ steps), since lining up a high strike delays the range-and-facing gate.
+\end{itemize}
+
+\subsection{Multi-Agent Stages Results}
+
+In the multi-agent stages, the task transitioned from hitting an inanimate target to an iterative self-play framework against a dynamic, moving adversary. Table~\ref{tab:multi_agent_results} details the recorded evaluation metrics for the key milestones of these final training regimes.
+
+\begin{table*}[t]
+\caption{Multi-Agent Stages Evaluation Statistics.}
+\begin{center}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Checkpoint / Milestone} & \textbf{Trained Steps} & \textbf{Average Episode Length} & \textbf{Eval.\ Mean Reward} \\
+\hline
+Stage 5 -- Multi-Agent (Small Net) & $12.27$M & $33$ & $109.36 \pm 0.00$ \\
+\hline
+Stage 6 -- Scaled Self-Play (Peak) & $36.66$M & $34$ & $273.24 \pm 0.00$ \\
+\hline
+Stage 6 -- Scaled Self-Play (MAD)  & $149.30$M & $35$ & $-99.39 \pm 0.00$ \\
+\hline
+\end{tabular}
+\label{tab:multi_agent_results}
+\end{center}
+\end{table*}
+
+The original small network ($2 \times 64$ MLP) struggled with the added tactical complexity of a co-evolving opponent: Fig.~\ref{fig:smallnet_curve} shows heavy volatility and an early plateau, as the network lacked the representational depth to balance offense and defense against progressively stronger historical clones.
+
 \begin{figure}[htbp]
 \centering
-\fbox{\rule{0pt}{3.2cm}\rule{0.45\textwidth}{0pt}}
-\caption{TODO: insert a training reward curve (exported from the TensorBoard logs) for one or more of the stages above.}
-\label{fig:curve}
+\includegraphics[width=0.48\textwidth]{images/reward_small_brain.png}
+\caption{Reward progression during Stage 5 (Small Net). The policy experiences severe drops and instability, struggling to consistently map the tactical complexity of a dynamic opponent using a limited $2 \times 64$ MLP architecture.}
+\label{fig:smallnet_curve}
 \end{figure}
 
-A few within-stage trends are still informative. Across Stage 2, scaling from \texttt{stage2\_a\_initial} to \texttt{stage2\_c\_scaled\_more} raised the mean reward roughly $30\%$ before lengthening the episode again (\texttt{stage2\_d\_longer\_episodes} and \texttt{stage2\_e\_longer\_episodes\_scaled}) introduced a new, harder distribution of attempts and a corresponding drop. Across Stage 4, resuming \texttt{stage4\_a\_recovery\_static} into \texttt{stage4\_b\_recovery\_resumed\_moving} with moving targets restored increased the mean reward, while the from-scratch restart \texttt{stage4\_c\_recovery\_fresh\_lowent} starts lower, as expected for a freshly initialized policy under the hardest combination of conditions tried so far (moving targets, continuous combos, and the recovery phase together).
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.48\textwidth]{images/reward_big_brain.png}
+\caption{Reward progression during Stage 6 (Large Net) across 175M timesteps. The expanded network capacity allowed for a rapid performance ascent to a peak near 300 reward points (Generation 28). However, as Iterative Self-Play produced highly lethal clones, the environment experienced a catastrophic collapse into a "Mutually Assured Destruction" equilibrium, heavily penalizing both agents.}
+\label{fig:largenet_curve}
+\end{figure}
+
+Scaling to a $3 \times 256$ MLP initially resolved this: Fig.~\ref{fig:largenet_curve} shows a rapid ascent to the \texttt{Stage 6 Scaled Self-Play (Peak)} checkpoint ($273.24$ mean reward) via calculated, fast strikes. However, $149$M further steps of self-play against optimized clones collapsed this into the \texttt{Stage 6 Scaled Self-Play (MAD)} checkpoint ($-99.39$ mean reward, $\sim$35-step episodes): lacking an active blocking mechanism, both agents converged on charging at maximum velocity, colliding above $10.5$~m/s to secure impact rewards immediately before a simultaneous, heavily penalized double-knockout.
 
 \section{Discussion and Limitations}
 
-Because the reward function and episode length both changed between stages, the project currently lacks a single comparable metric to plot policy quality across the whole five-stage progression; a length- and reward-independent metric such as per-category hit rate (already computable with the project's evaluation script) would make this possible and was not run for this report. The most recent scene and contact-stability changes (Section~\ref{sec:stages}-E) have not yet been evaluated with a promoted checkpoint. No real-hardware validation has been performed: the safety penalties are designed against the model's declared joint-velocity and torque limits, not against measurements from physical actuators. Only the right arm and the wheeled base are controlled in every reported checkpoint; torso rotation exists in the model but has not been used in training. Finally, the reward function now combines more than fifteen hand-tuned terms accumulated across five stages, which makes credit assignment and further tuning increasingly labor-intensive.
+Evolving reward landscapes and shifting episode lengths across the seven development stages prevent a single longitudinal metric from tracking performance project-wide. While a length-independent metric like per-category hit rate would better isolate baseline policy growth, this report relies on localized, within-stage evaluation scripts.
+
+Finally, the transition to multi-agent self-play exposed structural flaws in the action space. Because torso rotation was disabled and the left arm remained statically locked, agents possessed no physical means to block incoming strikes. Consequently, the policy converged on a aggressive frontal charging strategy to maximize impact rewards before suffering a heavily penalized, simultaneous double-knockout. Breaking this kamikaze loophole requires expanding the action space to include active defensive limb controls. Which was then what was done, in the last training, where the left arm was "unlocked" and new mechanics were discovered, but that in itself brought new challenges. In resume the main limitation of the multi-agent phase was a good enough reward function that wouldnt allow reward hacking
 
 \section{Conclusion and Future Work}
 
-This work presented a staged reinforcement-learning approach to teaching a wheeled humanoid robot to punch: starting from a single strike on a static target with a fixed base, then adding mobility, then target motion, then continuous multi-punch sparring, and finally a structured recovery phase between punches. Each stage reused PPO and extended a shared, increasingly safety-aware reward function rather than starting over. Planned next steps include: computing per-category hit-rate and impact statistics for every stage to enable a fair cross-stage comparison; promoting and evaluating the latest scene-stability checkpoint; experimenting with alternative algorithms such as SAC and TD3, as already noted in the project's own backlog; enabling torso-rotation control; and, should the project ever move toward physical deployment, validating the learned safety margins on real hardware.
+This work presented a staged reinforcement-learning approach to teaching a wheeled humanoid robot to punch. Starting from a single strike on a static target with a fixed base, the curriculum progressively added mobility, dynamic target tracking, continuous multi-punch sparring, and structured defensive recovery. Ultimately, the project culminated in an iterative multi-agent self-play environment that exposed the limits of the robot's defensive capabilities, revealing a "Mutually Assured Destruction" equilibrium when opposing agents lack active blocking mechanisms. Throughout this progression, each stage successfully reused PPO while extending a shared, increasingly safety-aware reward function rather than starting over. 
+
+Planned next steps include: activating the left arm to allow for dynamic blocking and break the kamikaze self-play equilibrium; enabling torso-rotation control for more realistic strike kinematics; and, should the project move toward physical deployment, validating the learned safety margins on real hardware.
 
 \section*{Acknowledgment}
 
-This work was developed as part of a university robotics course project.
+This work was developed as part of a university robotics course project. Special thanks to Professor Maria Lopes for her guidance throughout the course.
 
 \begin{thebibliography}{00}
 \bibitem{b1} J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, ``Proximal policy optimization algorithms,'' arXiv:1707.06347, 2017.
