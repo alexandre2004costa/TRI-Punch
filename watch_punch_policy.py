@@ -162,7 +162,7 @@ def run(args):
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
         while viewer.is_running():
             step_start = time.time()
-            action, _ = model.predict(obs, deterministic=True)
+            action, _ = model.predict(obs, deterministic=False)
             obs, _, terminated, truncated, info = env.step(action)
             viewer.sync()
 
@@ -211,7 +211,7 @@ def build_parser():
             "Explicit CLI flags still take precedence."
         ),
     )
-    parser.add_argument("--episode-steps", type=int, default=35)
+    parser.add_argument("--episode-steps", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument(
         "--slowdown",
