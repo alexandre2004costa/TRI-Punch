@@ -689,8 +689,8 @@ class PunchArmEnv(gym.Env):
                 self.hit_cooldown = 20  # Cooldown menor se foi apenas um esbarrão sem força
                 
         if self.defense_mode:
-            if self.distance_to_target < 0.6:
-                reward += 0.2
+            #if self.distance_to_target < 0.6:
+            #    reward += 0.2
                 
             if blocked and self.damage_cooldown <= 0: # Não faz spam de pontos de bloqueio
                 reward += 20.0

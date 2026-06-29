@@ -38,17 +38,17 @@
   },
   "control_mode": "arm-wheels",
   "eval": {
-    "mean_reward": 517.880859375,
+    "mean_reward": 401.47174072265625,
     "n_episodes": 10,
-    "std_reward": 22.906566619873047
+    "std_reward": 35.10629653930664
   },
   "frame_skip": 2,
   "git": {
-    "commit": "454c26d41ec7d59634dc982c2ff6f9d7399fe636",
+    "commit": "f03e0a4cb69fe8cddd29867327d55f0600e52084",
     "dirty": true
   },
   "model_path": "/data/02/up202208591/TRI/TRI-Punch/models/different_targets.zip",
-  "saved_at": "2026-06-29T11:19:12+00:00",
+  "saved_at": "2026-06-29T13:17:23+00:00",
   "schema_version": 1,
   "selected_target_categories": [
     "close_low_right",
@@ -79,5 +79,5 @@
     "far_top_middle",
     "far_top_left"
   ],
-  "total_trained_timesteps": 118577152
+  "total_trained_timesteps": 16177152
 }
