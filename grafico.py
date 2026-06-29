@@ -57,5 +57,5 @@ def plot_reward_from_log(file_path):
     print("Gráfico guardado como 'grafico_reward_suavizado.png'")
 
 # Executa para o teu ficheiro
-nome_do_ficheiro = 'slurm_punch_3150.out'
+nome_do_ficheiro = 'slurm_punch_3152.out'
 plot_reward_from_log(nome_do_ficheiro)
