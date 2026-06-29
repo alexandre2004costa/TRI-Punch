@@ -23,8 +23,8 @@ import sidecar as sidecar_utils
 
 
 ROOT = Path(__file__).resolve().parent
-MODELS_DIR = ROOT / "models"
-DEFAULT_POLICY = MODELS_DIR / "continuous_v2_stageA_8960000_steps"
+MODELS_DIR = ROOT / "best_models"
+DEFAULT_POLICY = MODELS_DIR / "continuous_v5_51040000_steps"
 CONTROL_MODE = "arm-wheels"
 FRAME_SKIP = 2
 

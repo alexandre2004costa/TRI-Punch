@@ -90,6 +90,26 @@ The full staged progression described in `docs/report.tex`: a single punch on a 
 wheeled base, then a moving target, then continuous multi-punch sparring, then a structured
 return-to-guard recovery phase between punches.
 
+## Quick start (watch it work right now)
+
+No flags to read first — these run against checkpoints already committed in the repo:
+
+```bash
+# Watch the best continuous-sparring policy fight (auto-loads its training config)
+python watch_punch_policy_continuous.py --policy best_models/continuous_v5_51040000_steps.zip \
+    --from-sidecar best_models/continuous_v5_51040000_steps.json
+
+# Watch two self-play generations duel each other
+python watch_punch_policy.py --multi-agent --defense-mode \
+    --policy models/gen_116.zip --opp-policy models/gen_25.zip \
+    --position-jitter 0.05 --yaw-jitter-deg 15
+
+# Fast headless sanity check instead of opening the viewer (~a few seconds)
+python test_continuous_punch_policy.py --policy best_models/continuous_v5_51040000_steps.zip --runs 2
+```
+
+Close the viewer window to stop a `watch_*` script. See "Usage" below for every flag these scripts accept.
+
 ## Usage
 
 Most scripts below accept the same target-selection flags, since both pipelines sample from the same
