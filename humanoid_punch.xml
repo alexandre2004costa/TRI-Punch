@@ -14,11 +14,28 @@
     <texture type="skybox" builtin="gradient" rgb1=".3 .5 .7" rgb2="0 0 0" width="32" height="512"/>
     <texture name="body" type="cube" builtin="flat" mark="cross" width="128" height="128" rgb1="0.8 0.6 0.4" rgb2="0.8 0.6 0.4" markrgb="1 1 1"/>
     <material name="body" texture="body" texuniform="true" rgba="0.8 0.6 .4 1"/>
+    
+    <texture name="opponent_body" type="cube" builtin="flat" mark="cross" width="128" height="128" rgb1="0.4 0.6 0.8" rgb2="0.4 0.6 0.8" markrgb="1 1 1"/>
+    <material name="opponent_body" texture="opponent_body" texuniform="true" rgba="0.4 0.6 0.8 1"/>
+
     <texture name="grid" type="2d" builtin="checker" width="512" height="512" rgb1=".1 .2 .3" rgb2=".2 .3 .4"/>
     <material name="grid" texture="grid" texrepeat="1 1" texuniform="true" reflectance=".2"/>
     <material name="wheel_mat" rgba="0.06 0.06 0.06 1"/>
     <material name="chassis_mat" rgba="0.18 0.20 0.22 1"/>
     <material name="strut_mat" rgba="0.38 0.38 0.38 1"/>
+
+    <texture name="bench" type="2d" builtin="checker" width="256" height="256" rgb1=".22 .26 .32" rgb2=".26 .30 .36"/>
+    <material name="bench_mat" texture="bench" texrepeat="6 1" texuniform="true" reflectance=".05" rgba="1 1 1 1"/>
+    <material name="fan_red_mat" rgba="0.55 0.16 0.16 1"/>
+    <material name="fan_gold_mat" rgba="0.62 0.50 0.12 1"/>
+    <material name="fan_teal_mat" rgba="0.14 0.42 0.42 1"/>
+    <material name="canvas_mat" rgba="0.12 0.22 0.46 1" reflectance=".05"/>
+    <material name="post_mat" rgba="0.40 0.06 0.06 1" reflectance=".1"/>
+    <material name="rope_blue_mat" rgba="0.15 0.25 0.55 1"/>
+    <material name="rope_white_mat" rgba="0.85 0.85 0.80 1"/>
+    <material name="rope_red_mat" rgba="0.65 0.10 0.10 1"/>
+    <material name="bag_mat" rgba="0.32 0.16 0.10 1"/>
+    <material name="bag_strap_mat" rgba="0.15 0.15 0.15 1"/>
   </asset>
 
   <default>
