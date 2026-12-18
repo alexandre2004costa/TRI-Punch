@@ -28,6 +28,7 @@ description.
 | [stage4_a_recovery_static](stage4_a_recovery_static.zip) · [meta](stage4_a_recovery_static.json) | 2026-06-27 | 6.83M | 2258.23 ± 249.76 | Stage 4: first checkpoint with the post-hit guard-recovery phase, static targets only, to isolate the guard-return behavior. |
 | [stage4_b_recovery_resumed_moving](stage4_b_recovery_resumed_moving.zip) · [meta](stage4_b_recovery_resumed_moving.json) | 2026-06-27 | 60.45M | 2527.61 ± 368.66 | Stage 4: resumed from stage4_a_recovery_static with moving targets restored, trained at much larger scale. |
 | [stage4_c_recovery_fresh_lowent](stage4_c_recovery_fresh_lowent.zip) · [meta](stage4_c_recovery_fresh_lowent.json) | 2026-06-27 | 60.01M | 1867.58 ± 289.97 | Stage 4: from-scratch restart under the same recovery mechanic with a lower entropy coefficient and fewer parallel environments. |
+| [continuous_v5_51040000_steps](continuous_v5_51040000_steps.zip) · [meta](continuous_v5_51040000_steps.json) | 2026-06-27 | 51.04M | 1894.23 ± 414.92 | Stage 4: best continuous-sparring policy, used for the report's evaluation (99.3% hit rate over 2,700 attempts). |
 <!-- END MODEL TABLE -->
 
 ## How to add a new entry

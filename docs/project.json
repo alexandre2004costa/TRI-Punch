@@ -1,0 +1,68 @@
+{
+  "title": "DeepFight",
+  "tagline": "A simulated robot that learns to box with reinforcement learning, from its first punch to fighting copies of itself.",
+  "year": 2026,
+  "context": "University course (FEUP – Topics in Intelligent Robotics, Master's in Artificial Intelligence)",
+  "team": [
+    {
+      "name": "Alexandre Costa",
+      "role": "Initial RL setup, target zones, config and evaluation tooling, best sparring policy, boxing ring, tournament"
+    },
+    {
+      "name": "Rafael Novais",
+      "role": "Co-developer"
+    },
+    {
+      "name": "Afonso Castro",
+      "role": "Co-developer"
+    }
+  ],
+  "myRole": "Built the initial RL setup, the target-zone training, the config and evaluation tooling, the best sparring policy (v5), the boxing ring scene and the self-play tournament.",
+  "tags": [
+    "reinforcement-learning",
+    "robotics",
+    "simulation",
+    "self-play",
+    "python"
+  ],
+  "tech": [
+    "Python",
+    "MuJoCo",
+    "Stable-Baselines3 (PPO)",
+    "PyTorch",
+    "Gymnasium"
+  ],
+  "highlights": [
+    "99.3% hit rate over 2,700 attempts across 27 target zones",
+    "Seven-stage curriculum, from a fixed-base punch to robot-vs-robot self-play",
+    "Self-play converged on \"Mutually Assured Destruction\": robots that couldn't block learned to charge",
+    "Average punch lands at 5.1 m/s, about one second after the target appears"
+  ],
+  "media": {
+    "hero": "media/hero.gif",
+    "thumbnail": "media/thumbnail.png",
+    "screenshots": [
+      "media/screenshots/01-stage0-fixed-base.png",
+      "media/screenshots/02-stage1-wheels.png",
+      "media/screenshots/03-stage2-moving-target.png",
+      "media/screenshots/04-sparring.png",
+      "media/screenshots/05-duel-punch.png",
+      "media/screenshots/06-duel-clinch.png",
+      "media/screenshots/07-both-arms.png"
+    ],
+    "clips": [
+      "media/clips/sparring.mp4",
+      "media/clips/duel-matches-slowmo.mp4",
+      "media/clips/duel-continuous.mp4",
+      "media/clips/early-stages.mp4",
+      "media/clips/both-arms-duel.mp4",
+      "media/clips/bloopers.mp4"
+    ]
+  },
+  "links": {
+    "repo": "https://github.com/alexandre2004costa/TRI-Punch",
+    "video": "",
+    "demo": "",
+    "report": "report.pdf"
+  }
+}

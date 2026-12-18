@@ -5,3 +5,6 @@ __pycache__/
 *.sh
 models/
 logs/
+.DS_Store
+# Full-length videos go on YouTube; short clips live in docs/media/clips/
+docs/*.mp4
